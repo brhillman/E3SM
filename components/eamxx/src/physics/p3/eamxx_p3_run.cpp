@@ -56,6 +56,16 @@ void P3Microphysics::run_impl (const double dt)
     get_field_out("qr_sed").deep_copy(0.0);
     get_field_out("qc_sed").deep_copy(0.0);
     get_field_out("qi_sed").deep_copy(0.0);
+    get_field_out("ni_nucleat").deep_copy(0.0);
+    get_field_out("ni_hetfrz_cnt").deep_copy(0.0);
+    get_field_out("nc2ni_immers_freeze").deep_copy(0.0);
+    get_field_out("nr2ni_immers_freeze").deep_copy(0.0);
+    get_field_out("ni_selfcollect").deep_copy(0.0);
+    get_field_out("ni_sublim").deep_copy(0.0);
+    get_field_out("ni2nr_melt").deep_copy(0.0);
+    get_field_out("ni_sed").deep_copy(0.0);
+    get_field_out("ni_homog_freeze").deep_copy(0.0);
+    get_field_out("ni_limiter").deep_copy(0.0);
   }
 
   start_timer("EAMxx::P3::p3_main");

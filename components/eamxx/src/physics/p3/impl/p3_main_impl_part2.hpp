@@ -107,7 +107,8 @@ void Functions<S,D>
   const uview_1d<Pack>& pratot,
   const uview_1d<Pack>& prctot,
   bool& hydrometeorsPresent, const Int& nk,
-  const P3Runtime& runtime_options)
+  const P3Runtime& runtime_options,
+  const P3IceNumberTendsCol& ni_tends)
 {
   constexpr Scalar qsmall       = C::QSMALL;
   constexpr Scalar nsmall       = C::NSMALL;
@@ -529,6 +530,17 @@ void Functions<S,D>
       qc2qi_hetero_freeze(k).set(not_skip_all, qc2qi_hetero_freeze_tend);
       qr2qi_immers_freeze(k).set(not_skip_all, qr2qi_immers_freeze_tend);
       qi2qr_melt(k).set(not_skip_all, qi2qr_melt_tend);
+      // Ice number: the same tendencies update_prognostic_ice applies to ni.
+      ni_tends.ni_nucleat(k).set(not_skip_all, ni_nucleat_tend);
+      if (use_hetfrz_classnuc) {
+        ni_tends.ni_hetfrz_cnt(k).set(not_skip_all, ncheti_cnt + nicnt + ninuc_cnt);
+      } else {
+        ni_tends.nc2ni_immers_freeze(k).set(not_skip_all, nc2ni_immers_freeze_tend);
+      }
+      ni_tends.nr2ni_immers_freeze(k).set(not_skip_all, nr2ni_immers_freeze_tend);
+      ni_tends.ni_selfcollect(k).set(not_skip_all, ni_selfcollect_tend);
+      ni_tends.ni_sublim(k).set(not_skip_all, ni_sublim_tend);
+      ni_tends.ni2nr_melt(k).set(not_skip_all, ni2nr_melt_tend);
     }
 
     // clipping for small hydrometeor values

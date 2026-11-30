@@ -106,13 +106,15 @@ void Functions<Real,DefaultDevice>
   const uview_2d<Pack>& prctot,
   const uview_1d<bool>& nucleationPossible,
   const uview_1d<bool>& hydrometeorsPresent,
-  const P3Runtime& runtime_options)
+  const P3Runtime& runtime_options,
+  const P3HistoryOnly& history_only)
 {
   using ExeSpace = typename KT::ExeSpace;
   using TPF      = ekat::TeamPolicyFactory<ExeSpace>;
 
   const Int nk_pack = ekat::npack<Pack>(nk);
   const auto policy = TPF::get_default_team_policy(nj, nk_pack);
+  const bool extra_p3_diags = runtime_options.extra_p3_diags;
 
 
   // p3_cloud_sedimentation loop
@@ -123,6 +125,18 @@ void Functions<Real,DefaultDevice>
     const Int i = team.league_rank();
     if (!(nucleationPossible(i) || hydrometeorsPresent(i))) {
       return;
+    }
+
+    // Ice number tendencies (extra_p3_diags only; the views are empty otherwise).
+    P3IceNumberTendsCol ni_tends;
+    if (extra_p3_diags) {
+      ni_tends.ni_nucleat          = ekat::subview(history_only.ni_nucleat, i);
+      ni_tends.ni_hetfrz_cnt       = ekat::subview(history_only.ni_hetfrz_cnt, i);
+      ni_tends.nc2ni_immers_freeze = ekat::subview(history_only.nc2ni_immers_freeze, i);
+      ni_tends.nr2ni_immers_freeze = ekat::subview(history_only.nr2ni_immers_freeze, i);
+      ni_tends.ni_selfcollect      = ekat::subview(history_only.ni_selfcollect, i);
+      ni_tends.ni_sublim           = ekat::subview(history_only.ni_sublim, i);
+      ni_tends.ni2nr_melt          = ekat::subview(history_only.ni2nr_melt, i);
     }
 
     // ------------------------------------------------------------------------------------------
@@ -149,7 +163,8 @@ void Functions<Real,DefaultDevice>
       ekat::subview(qv2qi_vapdep, i), ekat::subview(qc2qi_berg, i), ekat::subview(qc2qr_ice_shed, i), ekat::subview(qc2qi_collect, i),
       ekat::subview(qr2qi_collect, i), ekat::subview(qc2qi_hetero_freeze, i), ekat::subview(qr2qi_immers_freeze, i),
       ekat::subview(qi2qr_melt, i),
-      ekat::subview(pratot, i), ekat::subview(prctot, i), hydrometeorsPresent(i), nk, runtime_options);
+      ekat::subview(pratot, i), ekat::subview(prctot, i), hydrometeorsPresent(i), nk, runtime_options,
+      ni_tends);
 
     if (!hydrometeorsPresent(i)) return;
   });

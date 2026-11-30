@@ -141,6 +141,17 @@ void P3Microphysics::create_requests()
     add_field<Computed>("qr_sed",              scalar3d_layout_mid, kg/kg/s,  grid_name, ps);
     add_field<Computed>("qc_sed",              scalar3d_layout_mid, kg/kg/s,  grid_name, ps);
     add_field<Computed>("qi_sed",              scalar3d_layout_mid, kg/kg/s,  grid_name, ps);
+    // Ice number tendencies; they add up to the total P3 tendency of ni.
+    add_field<Computed>("ni_nucleat",          scalar3d_layout_mid, 1/(kg*s), grid_name, ps);
+    add_field<Computed>("ni_hetfrz_cnt",       scalar3d_layout_mid, 1/(kg*s), grid_name, ps);
+    add_field<Computed>("nc2ni_immers_freeze", scalar3d_layout_mid, 1/(kg*s), grid_name, ps);
+    add_field<Computed>("nr2ni_immers_freeze", scalar3d_layout_mid, 1/(kg*s), grid_name, ps);
+    add_field<Computed>("ni_selfcollect",      scalar3d_layout_mid, 1/(kg*s), grid_name, ps);
+    add_field<Computed>("ni_sublim",           scalar3d_layout_mid, 1/(kg*s), grid_name, ps);
+    add_field<Computed>("ni2nr_melt",          scalar3d_layout_mid, 1/(kg*s), grid_name, ps);
+    add_field<Computed>("ni_sed",              scalar3d_layout_mid, 1/(kg*s), grid_name, ps);
+    add_field<Computed>("ni_homog_freeze",     scalar3d_layout_mid, 1/(kg*s), grid_name, ps);
+    add_field<Computed>("ni_limiter",          scalar3d_layout_mid, 1/(kg*s), grid_name, ps);
   }
 
   // History Only: (all fields are just outputs and are really only meant for I/O purposes)
@@ -438,6 +449,16 @@ void P3Microphysics::initialize_impl (const RunType /* run_type */)
     history_only.qr_sed = get_field_out("qr_sed").get_view<Pack**>();
     history_only.qc_sed = get_field_out("qc_sed").get_view<Pack**>();
     history_only.qi_sed = get_field_out("qi_sed").get_view<Pack**>();
+    history_only.ni_nucleat = get_field_out("ni_nucleat").get_view<Pack**>();
+    history_only.ni_hetfrz_cnt = get_field_out("ni_hetfrz_cnt").get_view<Pack**>();
+    history_only.nc2ni_immers_freeze = get_field_out("nc2ni_immers_freeze").get_view<Pack**>();
+    history_only.nr2ni_immers_freeze = get_field_out("nr2ni_immers_freeze").get_view<Pack**>();
+    history_only.ni_selfcollect = get_field_out("ni_selfcollect").get_view<Pack**>();
+    history_only.ni_sublim = get_field_out("ni_sublim").get_view<Pack**>();
+    history_only.ni2nr_melt = get_field_out("ni2nr_melt").get_view<Pack**>();
+    history_only.ni_sed = get_field_out("ni_sed").get_view<Pack**>();
+    history_only.ni_homog_freeze = get_field_out("ni_homog_freeze").get_view<Pack**>();
+    history_only.ni_limiter = get_field_out("ni_limiter").get_view<Pack**>();
   } else {
     // if not, let's use the unused buffer
     history_only.qr2qv_evap = m_buffer.unused;
@@ -455,6 +476,16 @@ void P3Microphysics::initialize_impl (const RunType /* run_type */)
     history_only.qr_sed = m_buffer.unused;
     history_only.qc_sed = m_buffer.unused;
     history_only.qi_sed = m_buffer.unused;
+    history_only.ni_nucleat = m_buffer.unused;
+    history_only.ni_hetfrz_cnt = m_buffer.unused;
+    history_only.nc2ni_immers_freeze = m_buffer.unused;
+    history_only.nr2ni_immers_freeze = m_buffer.unused;
+    history_only.ni_selfcollect = m_buffer.unused;
+    history_only.ni_sublim = m_buffer.unused;
+    history_only.ni2nr_melt = m_buffer.unused;
+    history_only.ni_sed = m_buffer.unused;
+    history_only.ni_homog_freeze = m_buffer.unused;
+    history_only.ni_limiter = m_buffer.unused;
   }
 #ifdef SCREAM_P3_SMALL_KERNELS
   // Temporaries
