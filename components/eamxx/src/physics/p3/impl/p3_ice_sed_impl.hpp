@@ -108,6 +108,16 @@ void Functions<S,D>
   const Scalar ice_sedimentation_factor = runtime_options.ice_sedimentation_factor;
 
   bool log_qxpresent;
+  // Start values for the sedimentation tendencies computed at the end
+  // (qi_tend = (qi_after - qi_before)/dt); without this they held whatever the
+  // caller passed in (zero for the extra_p3_diags fields).
+  Kokkos::parallel_for(
+    Kokkos::TeamVectorRange(team, qi.extent(0)), [&] (Int pk) {
+      qi_tend(pk) = qi(pk);
+      ni_tend(pk) = ni(pk);
+  });
+  team.team_barrier();
+
   const Int k_qxtop = find_top(team, sqi, qsmall, kbot, ktop, kdir, log_qxpresent);
 
   if (log_qxpresent) {
