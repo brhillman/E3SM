@@ -275,6 +275,17 @@ Int Functions<Real,DefaultDevice>
     bm, qc_incld, qr_incld, qi_incld, qm_incld, nc_incld, nr_incld,
     ni_incld, bm_incld, nucleationPossible, hydrometeorsPresent, runtime_options);
 
+  // Ice number diagnostics (extra_p3_diags): each stage below records its change
+  // in ni; ni_limiter collects what the process rates and stages don't explain.
+  const bool extra_p3_diags = runtime_options.extra_p3_diags;
+  const auto range2d = Kokkos::MDRangePolicy<ExeSpace, Kokkos::Rank<2>>({0, 0}, {nj, nk_pack});
+  auto ni_limiter = history_only.ni_limiter;
+  if (extra_p3_diags) {
+    Kokkos::parallel_for("p3_ni_before_part2", range2d, KOKKOS_LAMBDA (int i, int k) {
+      ni_limiter(i,k) = ni(i,k);
+    });
+  }
+
   // ------------------------------------------------------------------------------------------
   // main k-loop (for processes):
 
@@ -292,7 +303,17 @@ Int Functions<Real,DefaultDevice>
     qr2qv_evap, qi2qv_sublim, qc2qr_accret, qc2qr_autoconv,
     qv2qi_vapdep, qc2qi_berg, qc2qr_ice_shed, qc2qi_collect,
     qr2qi_collect, qc2qi_hetero_freeze, qr2qi_immers_freeze, qi2qr_melt,
-    pratot, prctot, nucleationPossible, hydrometeorsPresent, runtime_options);
+    pratot, prctot, nucleationPossible, hydrometeorsPresent, runtime_options, history_only);
+
+  if (extra_p3_diags) {
+    const auto h = history_only;
+    Kokkos::parallel_for("p3_ni_limiter_part2", range2d, KOKKOS_LAMBDA (int i, int k) {
+      ni_limiter(i,k) = (ni(i,k) - ni_limiter(i,k)) * inv_dt
+        - (h.ni_nucleat(i,k) + h.ni_hetfrz_cnt(i,k) + h.nc2ni_immers_freeze(i,k)
+           + h.nr2ni_immers_freeze(i,k) - h.ni_selfcollect(i,k) - h.ni_sublim(i,k)
+           - h.ni2nr_melt(i,k));
+    });
+  }
 
   //NOTE: At this point, it is possible to have negative (but small) nc, nr, ni.  This is not
   //      a problem; those values get clipped to zero in the sedimentation section (if necessary).
@@ -324,14 +345,32 @@ Int Functions<Real,DefaultDevice>
   ice_sedimentation_disp(
     rho, inv_rho, rhofaci, cld_frac_i, inv_dz, workspace_mgr, nj, nk, ktop, kbot,
     kdir, infrastructure.dt, inv_dt, qi, qi_incld, ni, ni_incld,
-    qm, qm_incld, bm, bm_incld, qi_sed, ntend_ignore,
+    qm, qm_incld, bm, bm_incld, qi_sed, extra_p3_diags ? history_only.ni_sed : ntend_ignore,
     lookup_tables.ice_table_vals, diagnostic_outputs.precip_ice_surf, nucleationPossible, hydrometeorsPresent, runtime_options);
 
   // homogeneous freezing f cloud and rain
   if(do_ice_production) {
+    auto ni_homog_freeze = history_only.ni_homog_freeze;
+    if (extra_p3_diags) {
+      Kokkos::parallel_for("p3_ni_before_homog", range2d, KOKKOS_LAMBDA (int i, int k) {
+        ni_homog_freeze(i,k) = ni(i,k);
+      });
+    }
     homogeneous_freezing_disp(T_atm, inv_exner, nj, nk, ktop, kbot, kdir, qc,
                               nc, qr, nr, qi, ni, qm, bm, th,
                               nucleationPossible, hydrometeorsPresent);
+    if (extra_p3_diags) {
+      Kokkos::parallel_for("p3_ni_homog_freeze", range2d, KOKKOS_LAMBDA (int i, int k) {
+        ni_homog_freeze(i,k) = (ni(i,k) - ni_homog_freeze(i,k)) * inv_dt;
+      });
+    }
+  }
+
+  // ni before part 3 (tmparr2 is free here), for the ni_limiter diagnostic
+  if (extra_p3_diags) {
+    Kokkos::parallel_for("p3_ni_before_part3", range2d, KOKKOS_LAMBDA (int i, int k) {
+      tmparr2(i,k) = ni(i,k);
+    });
   }
 
   //
@@ -345,6 +384,12 @@ Int Functions<Real,DefaultDevice>
     vap_liq_exchange, ze_rain, ze_ice, diag_vm_qi, diag_eff_radius_qi, diag_diam_qi,
     rho_qi, diag_equiv_reflectivity, diag_eff_radius_qc, diag_eff_radius_qr, nucleationPossible, hydrometeorsPresent,
     runtime_options);
+
+  if (extra_p3_diags) {
+    Kokkos::parallel_for("p3_ni_limiter_part3", range2d, KOKKOS_LAMBDA (int i, int k) {
+      ni_limiter(i,k) += (ni(i,k) - tmparr2(i,k)) * inv_dt;
+    });
+  }
 
   //
   // merge ice categories with similar properties

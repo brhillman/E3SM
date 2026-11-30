@@ -313,6 +313,25 @@ template <typename ScalarT, typename DeviceT> struct Functions {
     view_2d<Pack> qr_sed;
     view_2d<Pack> qc_sed;
     view_2d<Pack> qi_sed;
+    // extra_p3_diags: ice number tendencies (1/kg/s, grid mean). Together they
+    // add up to the total P3 tendency of ni.
+    view_2d<Pack> ni_nucleat;          // deposition/condensation nucleation
+    view_2d<Pack> ni_hetfrz_cnt;       // CNT heterogeneous freezing (use_hetfrz_classnuc)
+    view_2d<Pack> nc2ni_immers_freeze; // immersion freezing of cloud droplets
+    view_2d<Pack> nr2ni_immers_freeze; // immersion freezing of rain
+    view_2d<Pack> ni_selfcollect;      // aggregation (loss, positive)
+    view_2d<Pack> ni_sublim;           // sublimation (loss, positive)
+    view_2d<Pack> ni2nr_melt;          // melting (loss, positive)
+    view_2d<Pack> ni_sed;              // sedimentation
+    view_2d<Pack> ni_homog_freeze;     // homogeneous freezing of cloud and rain
+    view_2d<Pack> ni_limiter;          // everything else: max_total_ni, size
+                                       // limits, clipping, conservation
+  };
+
+  // One column of the part-2 ice number tendencies above (for p3_main_part2).
+  struct P3IceNumberTendsCol {
+    uview_1d<Pack> ni_nucleat, ni_hetfrz_cnt, nc2ni_immers_freeze, nr2ni_immers_freeze,
+                   ni_selfcollect, ni_sublim, ni2nr_melt;
   };
 
   // This struct stores kokkos views for the lookup tables needed in p3_main()
@@ -1065,7 +1084,8 @@ template <typename ScalarT, typename DeviceT> struct Functions {
       const uview_1d<Pack> &qc2qi_hetero_freeze, const uview_1d<Pack> &qr2qi_immers_freeze,
       const uview_1d<Pack> &qi2qr_melt, const uview_1d<Pack> &pratot,
       const uview_1d<Pack> &prctot, bool &is_hydromet_present, const Int &nk,
-      const P3Runtime &runtime_options);
+      const P3Runtime &runtime_options,
+      const P3IceNumberTendsCol &ni_tends = P3IceNumberTendsCol());
 
 #ifdef SCREAM_P3_SMALL_KERNELS
   static void p3_main_part2_disp(
@@ -1108,7 +1128,8 @@ template <typename ScalarT, typename DeviceT> struct Functions {
       const uview_2d<Pack> &qc2qi_hetero_freeze, const uview_2d<Pack> &qr2qi_immers_freeze,
       const uview_2d<Pack> &qi2qr_melt, const uview_2d<Pack> &pratot,
       const uview_2d<Pack> &prctot, const uview_1d<bool> &is_nucleat_possible,
-      const uview_1d<bool> &is_hydromet_present, const P3Runtime &runtime_options);
+      const uview_1d<bool> &is_hydromet_present, const P3Runtime &runtime_options,
+      const P3HistoryOnly &history_only);
 #endif
 
   KOKKOS_FUNCTION

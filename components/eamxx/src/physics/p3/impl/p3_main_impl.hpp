@@ -104,6 +104,7 @@ Int Functions<S,D>
 #endif
 
   const bool do_ice_production = runtime_options.do_ice_production;
+  const bool extra_p3_diags = runtime_options.extra_p3_diags;
 
   // we do not want to measure init stuff
   auto start = std::chrono::steady_clock::now();
@@ -218,6 +219,21 @@ Int Functions<S,D>
     const auto oqr_sed             = ekat::subview(history_only.qr_sed, i);
     const auto oqc_sed             = ekat::subview(history_only.qc_sed, i);
     const auto oqi_sed             = ekat::subview(history_only.qi_sed, i);
+    // Ice number tendencies (extra_p3_diags only; the views are empty otherwise).
+    P3IceNumberTendsCol ni_tends;
+    uview_1d<Pack> oni_sed, oni_homog_freeze, oni_limiter;
+    if (extra_p3_diags) {
+      ni_tends.ni_nucleat          = ekat::subview(history_only.ni_nucleat, i);
+      ni_tends.ni_hetfrz_cnt       = ekat::subview(history_only.ni_hetfrz_cnt, i);
+      ni_tends.nc2ni_immers_freeze = ekat::subview(history_only.nc2ni_immers_freeze, i);
+      ni_tends.nr2ni_immers_freeze = ekat::subview(history_only.nr2ni_immers_freeze, i);
+      ni_tends.ni_selfcollect      = ekat::subview(history_only.ni_selfcollect, i);
+      ni_tends.ni_sublim           = ekat::subview(history_only.ni_sublim, i);
+      ni_tends.ni2nr_melt          = ekat::subview(history_only.ni2nr_melt, i);
+      oni_sed          = ekat::subview(history_only.ni_sed, i);
+      oni_homog_freeze = ekat::subview(history_only.ni_homog_freeze, i);
+      oni_limiter      = ekat::subview(history_only.ni_limiter, i);
+    }
     const auto oqv_prev            = ekat::subview(diagnostic_inputs.qv_prev, i);
     const auto ot_prev             = ekat::subview(diagnostic_inputs.t_prev, i);
 
@@ -266,6 +282,14 @@ Int Functions<S,D>
     // ------------------------------------------------------------------------------------------
     // main k-loop (for processes):
 
+    // ni before part 2, for the ni_limiter diagnostic
+    if (extra_p3_diags) {
+      Kokkos::parallel_for(Kokkos::TeamVectorRange(team, nk_pack), [&] (Int k) {
+        oni_limiter(k) = oni(k);
+      });
+      team.team_barrier();
+    }
+
     p3_main_part2(
       team, nk_pack, runtime_options.max_total_ni, infrastructure.predictNc, infrastructure.prescribedCCN, infrastructure.dt, inv_dt,
       ohetfrz_immersion_nucleation_tend, ohetfrz_contact_nucleation_tend, ohetfrz_deposition_nucleation_tend,
@@ -279,7 +303,20 @@ Int Functions<S,D>
       ovap_liq_exchange, ovap_ice_exchange, oliq_ice_exchange,
       oqr2qv_evap, oqi2qv_sublim, oqc2qr_accret, oqc2qr_autoconv, oqv2qi_vapdep,
       oqc2qi_berg, oqc2qr_ice_shed, oqc2qi_collect, oqr2qi_collect, oqc2qi_hetero_freeze, oqr2qi_immers_freeze, oqi2qr_melt,
-      pratot, prctot, hydrometeorsPresent, nk, runtime_options);
+      pratot, prctot, hydrometeorsPresent, nk, runtime_options, ni_tends);
+
+    // ni_limiter: the part-2 change in ni not explained by the process rates
+    // (max_total_ni, clipping, conservation scaling)
+    if (extra_p3_diags) {
+      team.team_barrier();
+      Kokkos::parallel_for(Kokkos::TeamVectorRange(team, nk_pack), [&] (Int k) {
+        oni_limiter(k) = (oni(k) - oni_limiter(k)) * inv_dt
+          - (ni_tends.ni_nucleat(k) + ni_tends.ni_hetfrz_cnt(k) + ni_tends.nc2ni_immers_freeze(k)
+             + ni_tends.nr2ni_immers_freeze(k) - ni_tends.ni_selfcollect(k) - ni_tends.ni_sublim(k)
+             - ni_tends.ni2nr_melt(k));
+      });
+      team.team_barrier();
+    }
 
     //NOTE: At this point, it is possible to have negative (but small) nc, nr, ni.  This is not
     //      a problem; those values get clipped to zero in the sedimentation section (if necessary).
@@ -313,13 +350,35 @@ Int Functions<S,D>
     ice_sedimentation(
       rho, inv_rho, rhofaci, ocld_frac_i, inv_dz, team, workspace, nk, ktop, kbot,
       kdir, infrastructure.dt, inv_dt, oqi, qi_incld, oni, ni_incld,
-      oqm, qm_incld, obm, bm_incld, oqi_sed, ntend_ignore,
+      oqm, qm_incld, obm, bm_incld, oqi_sed, extra_p3_diags ? oni_sed : ntend_ignore,
       lookup_tables.ice_table_vals, diagnostic_outputs.precip_ice_surf(i), runtime_options);
 
     // homogeneous freezing of cloud and rain
     if(do_ice_production) {
+      if (extra_p3_diags) {
+        team.team_barrier();
+        Kokkos::parallel_for(Kokkos::TeamVectorRange(team, nk_pack), [&] (Int k) {
+          oni_homog_freeze(k) = oni(k);
+        });
+        team.team_barrier();
+      }
       homogeneous_freezing(T_atm, oinv_exner, team, nk, ktop, kbot, kdir, oqc,
                            onc, oqr, onr, oqi, oni, oqm, obm, oth);
+      if (extra_p3_diags) {
+        team.team_barrier();
+        Kokkos::parallel_for(Kokkos::TeamVectorRange(team, nk_pack), [&] (Int k) {
+          oni_homog_freeze(k) = (oni(k) - oni_homog_freeze(k)) * inv_dt;
+        });
+      }
+    }
+
+    // ni before part 3 (tmparr1 is free here), for the ni_limiter diagnostic
+    if (extra_p3_diags) {
+      team.team_barrier();
+      Kokkos::parallel_for(Kokkos::TeamVectorRange(team, nk_pack), [&] (Int k) {
+        tmparr1(k) = oni(k);
+      });
+      team.team_barrier();
     }
 
     //
@@ -332,6 +391,15 @@ Int Functions<S,D>
       oqm, obm, mu_c, nu, lamc, mu_r, lamr,
       ovap_liq_exchange, ze_rain, ze_ice, diag_vm_qi, odiag_eff_radius_qi, diag_diam_qi,
       orho_qi, odiag_equiv_refl, odiag_eff_radius_qc, odiag_eff_radius_qr, runtime_options);
+
+    // add the part-3 change in ni (max_total_ni, size limits) to ni_limiter
+    if (extra_p3_diags) {
+      team.team_barrier();
+      Kokkos::parallel_for(Kokkos::TeamVectorRange(team, nk_pack), [&] (Int k) {
+        oni_limiter(k) += (oni(k) - tmparr1(k)) * inv_dt;
+      });
+      team.team_barrier();
+    }
 
     //
     // merge ice categories with similar properties
