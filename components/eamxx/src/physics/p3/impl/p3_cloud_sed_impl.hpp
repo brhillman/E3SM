@@ -55,6 +55,16 @@ void Functions<S,D>
   constexpr Scalar qsmall = C::QSMALL;
   constexpr Scalar bcn    = C::bcn;
   bool log_qxpresent;
+  // Start values for the sedimentation tendencies computed at the end
+  // (qc_tend = (qc_after - qc_before)/dt); without this they held whatever the
+  // caller passed in (zero for the extra_p3_diags fields).
+  Kokkos::parallel_for(
+    Kokkos::TeamVectorRange(team, qc.extent(0)), [&] (Int pk) {
+      qc_tend(pk) = qc(pk);
+      nc_tend(pk) = nc(pk);
+  });
+  team.team_barrier();
+
   const Int k_qxtop = find_top(team, sqc, qsmall, kbot, ktop, kdir, log_qxpresent);
 
   if (log_qxpresent) {
