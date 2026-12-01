@@ -265,6 +265,15 @@ Int Functions<S,D>
       inv_cld_frac_i, inv_cld_frac_l, inv_cld_frac_r, exner, T_atm, oqv, inv_dz,
       diagnostic_outputs.precip_liq_surf(i), diagnostic_outputs.precip_ice_surf(i), zero_init);
 
+    // ni before part 1, for the ni_limiter diagnostic (part 1 clips ni where
+    // qi is negligible)
+    if (extra_p3_diags) {
+      Kokkos::parallel_for(Kokkos::TeamVectorRange(team, nk_pack), [&] (Int k) {
+        oni_limiter(k) = oni(k);
+      });
+      team.team_barrier();
+    }
+
     p3_main_part1(
       team, nk, infrastructure.predictNc, infrastructure.prescribedCCN, infrastructure.dt,
       opres, odpres, odz, onc_nuceat_tend, onccn_prescribed, oinv_exner, exner, inv_cld_frac_l, inv_cld_frac_i,
@@ -276,19 +285,17 @@ Int Functions<S,D>
 
     // There might not be any work to do for this team
     if (!(nucleationPossible || hydrometeorsPresent)) {
+      if (extra_p3_diags) {  // the part-1 change is all there is
+        team.team_barrier();
+        Kokkos::parallel_for(Kokkos::TeamVectorRange(team, nk_pack), [&] (Int k) {
+          oni_limiter(k) = (oni(k) - oni_limiter(k)) * inv_dt;
+        });
+      }
       return; // this is how you do a "continue" in a kokkos lambda
     }
 
     // ------------------------------------------------------------------------------------------
     // main k-loop (for processes):
-
-    // ni before part 2, for the ni_limiter diagnostic
-    if (extra_p3_diags) {
-      Kokkos::parallel_for(Kokkos::TeamVectorRange(team, nk_pack), [&] (Int k) {
-        oni_limiter(k) = oni(k);
-      });
-      team.team_barrier();
-    }
 
     p3_main_part2(
       team, nk_pack, runtime_options.max_total_ni, infrastructure.predictNc, infrastructure.prescribedCCN, infrastructure.dt, inv_dt,
@@ -305,8 +312,8 @@ Int Functions<S,D>
       oqc2qi_berg, oqc2qr_ice_shed, oqc2qi_collect, oqr2qi_collect, oqc2qi_hetero_freeze, oqr2qi_immers_freeze, oqi2qr_melt,
       pratot, prctot, hydrometeorsPresent, nk, runtime_options, ni_tends);
 
-    // ni_limiter: the part-2 change in ni not explained by the process rates
-    // (max_total_ni, clipping, conservation scaling)
+    // ni_limiter: the part-1 and part-2 change in ni not explained by the
+    // process rates (max_total_ni, clipping, conservation scaling)
     if (extra_p3_diags) {
       team.team_barrier();
       Kokkos::parallel_for(Kokkos::TeamVectorRange(team, nk_pack), [&] (Int k) {

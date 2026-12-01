@@ -266,6 +266,18 @@ Int Functions<Real,DefaultDevice>
     qtend_ignore, ntend_ignore, mu_c, lamc, rho_qi, qv2qi_depos_tend, precip_total_tend,
     nevapr, precip_liq_flux, precip_ice_flux);
 
+  // Ice number diagnostics (extra_p3_diags): each stage below records its change
+  // in ni; ni_limiter collects what the process rates and stages don't explain,
+  // starting before part 1 (which clips ni where qi is negligible).
+  const bool extra_p3_diags = runtime_options.extra_p3_diags;
+  const auto range2d = Kokkos::MDRangePolicy<ExeSpace, Kokkos::Rank<2>>({0, 0}, {nj, nk_pack});
+  auto ni_limiter = history_only.ni_limiter;
+  if (extra_p3_diags) {
+    Kokkos::parallel_for("p3_ni_before_part1", range2d, KOKKOS_LAMBDA (int i, int k) {
+      ni_limiter(i,k) = ni(i,k);
+    });
+  }
+
   p3_main_part1_disp(
     nj, nk, infrastructure.predictNc, infrastructure.prescribedCCN, infrastructure.dt,
     pres, dpres, dz, nc_nuceat_tend, nccn_prescribed, inv_exner, exner, inv_cld_frac_l, inv_cld_frac_i,
@@ -274,17 +286,6 @@ Int Functions<Real,DefaultDevice>
     rhofaci, acn, qv, th, qc, nc, qr, nr, qi, ni, qm,
     bm, qc_incld, qr_incld, qi_incld, qm_incld, nc_incld, nr_incld,
     ni_incld, bm_incld, nucleationPossible, hydrometeorsPresent, runtime_options);
-
-  // Ice number diagnostics (extra_p3_diags): each stage below records its change
-  // in ni; ni_limiter collects what the process rates and stages don't explain.
-  const bool extra_p3_diags = runtime_options.extra_p3_diags;
-  const auto range2d = Kokkos::MDRangePolicy<ExeSpace, Kokkos::Rank<2>>({0, 0}, {nj, nk_pack});
-  auto ni_limiter = history_only.ni_limiter;
-  if (extra_p3_diags) {
-    Kokkos::parallel_for("p3_ni_before_part2", range2d, KOKKOS_LAMBDA (int i, int k) {
-      ni_limiter(i,k) = ni(i,k);
-    });
-  }
 
   // ------------------------------------------------------------------------------------------
   // main k-loop (for processes):
