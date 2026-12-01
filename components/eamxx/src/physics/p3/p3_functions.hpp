@@ -133,6 +133,8 @@ template <typename ScalarT, typename DeviceT> struct Functions {
     bool use_hetfrz_classnuc                    = false;
     bool use_separate_ice_liq_frac              = false;
     bool extra_p3_diags                         = false;
+    // Passive tracers that follow ice number by origin (needs extra_p3_diags)
+    bool do_ice_origin_tags                     = false;
 
     void
     load_runtime_options_from_file(ekat::ParameterList &params)
@@ -175,6 +177,7 @@ template <typename ScalarT, typename DeviceT> struct Functions {
       use_separate_ice_liq_frac =
           params.get<bool>("use_separate_ice_liq_frac", use_separate_ice_liq_frac);
       extra_p3_diags = params.get<bool>("extra_p3_diags", extra_p3_diags);
+      do_ice_origin_tags = params.get<bool>("do_ice_origin_tags", do_ice_origin_tags);
     }
   };
 

@@ -85,6 +85,18 @@ void P3Microphysics::create_requests()
   add_tracer<Updated>("ni", m_grid, 1/kg,  ps);
   add_tracer<Updated>("bm", m_grid, 1/kg,  ps);
 
+  // Ice-origin tags: passive tracers carrying the part of ni that came from
+  // deposition nucleation, immersion/CNT freezing, and homogeneous freezing
+  // (see update_ice_origin_tags). They are built from the extra_p3_diags ni
+  // terms. Note: restarts written without them cannot restart a tagged run.
+  if (runtime_options.do_ice_origin_tags) {
+    EKAT_REQUIRE_MSG (runtime_options.extra_p3_diags,
+        "Error! P3 do_ice_origin_tags=true requires extra_p3_diags=true.\n");
+    add_tracer<Updated>("ni_nuc_tag", m_grid, 1/kg, ps);
+    add_tracer<Updated>("ni_imm_tag", m_grid, 1/kg, ps);
+    add_tracer<Updated>("ni_hom_tag", m_grid, 1/kg, ps);
+  }
+
   // Diagnostic Inputs: (only the X_prev fields are both input and output, all others are just inputs)
   add_field<Required>("nc_nuceat_tend",     scalar3d_layout_mid, 1/(kg*s), grid_name, ps);
   if (infrastructure.prescribedCCN) {
@@ -324,6 +336,9 @@ void P3Microphysics::initialize_impl (const RunType /* run_type */)
   // Note: Some variables in the structures are not stored in the field manager.  For these
   //       variables a local view is constructed.
   const Int nk_pack = ekat::npack<Pack>(m_num_levs);
+  if (runtime_options.do_ice_origin_tags) {
+    m_ni_start = sview_2d("p3_ni_start", m_num_cols, m_num_levs);
+  }
   const Int nk_pack_p1 = ekat::npack<Pack>(m_num_levs+1);
   const  auto& pmid           = get_field_in("p_mid").get_view<const Pack**>();
   const  auto& pmid_dry       = get_field_in("p_dry_mid").get_view<const Pack**>();

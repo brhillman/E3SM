@@ -440,6 +440,11 @@ protected:
   void run_impl        (const double dt);
   void finalize_impl   ();
 
+  // Ice-origin tags (do_ice_origin_tags): update after p3_main from the
+  // extra_p3_diags ni terms. Called between pre- and post-processing, when ni
+  // holds dry mixing ratios.
+  void update_ice_origin_tags (const double dt);
+
   // Computes total number of bytes needed for local variables
   size_t requested_buffer_size_in_bytes() const;
 
@@ -471,6 +476,9 @@ protected:
 
   // WSM for internal local variables
   ekat::WorkspaceManager<Pack, KT::Device> workspace_mgr;
+
+  // Dry ni at the start of p3_main (ice-origin tags only)
+  sview_2d m_ni_start;
 
   std::shared_ptr<const AbstractGrid>   m_grid;
   // Iteration count is internal to P3 and keeps track of the number of times p3_main has been called.
