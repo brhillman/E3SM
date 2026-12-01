@@ -313,8 +313,9 @@ template <typename ScalarT, typename DeviceT> struct Functions {
     view_2d<Pack> qr_sed;
     view_2d<Pack> qc_sed;
     view_2d<Pack> qi_sed;
-    // extra_p3_diags: ice number tendencies (1/kg/s, grid mean). Together they
-    // add up to the total P3 tendency of ni.
+    // extra_p3_diags: ice number tendencies (1/kg/s, per kg of dry air like
+    // P3's internal ni; grid mean). Together they add up to the total P3
+    // tendency of ni.
     view_2d<Pack> ni_nucleat;          // deposition/condensation nucleation
     view_2d<Pack> ni_hetfrz_cnt;       // CNT heterogeneous freezing (use_hetfrz_classnuc)
     view_2d<Pack> nc2ni_immers_freeze; // immersion freezing of cloud droplets

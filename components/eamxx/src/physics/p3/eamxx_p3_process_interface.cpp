@@ -141,7 +141,8 @@ void P3Microphysics::create_requests()
     add_field<Computed>("qr_sed",              scalar3d_layout_mid, kg/kg/s,  grid_name, ps);
     add_field<Computed>("qc_sed",              scalar3d_layout_mid, kg/kg/s,  grid_name, ps);
     add_field<Computed>("qi_sed",              scalar3d_layout_mid, kg/kg/s,  grid_name, ps);
-    // Ice number tendencies; they add up to the total P3 tendency of ni.
+    // Ice number tendencies (per kg of dry air, as inside p3_main); they add
+    // up to the total P3 tendency of ni.
     add_field<Computed>("ni_nucleat",          scalar3d_layout_mid, 1/(kg*s), grid_name, ps);
     add_field<Computed>("ni_hetfrz_cnt",       scalar3d_layout_mid, 1/(kg*s), grid_name, ps);
     add_field<Computed>("nc2ni_immers_freeze", scalar3d_layout_mid, 1/(kg*s), grid_name, ps);
