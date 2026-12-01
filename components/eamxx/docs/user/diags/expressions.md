@@ -91,6 +91,8 @@ is an honest analogue.
 | `X.sum('lev')` | vertical sum |
 | `X.mean('lev', weights='dp')` | vertical mean weighted by `dp` |
 | `X.sum('lev', weights=W)` | vertical sum weighted by the field `W` |
+| `X.max('lev')` | vertical maximum, e.g. composite reflectivity |
+| `X.min('lev')` | vertical minimum |
 | `X.where(qv>0.01)` | `X` where `qv>0.01`, missing elsewhere |
 | `X.derivative('p_mid')` | vertical derivative with respect to `p_mid` |
 | `X.histogram(bins=[0,1,2])` | counts of `X` in the bins `[0,1)` and `[1,2]` |

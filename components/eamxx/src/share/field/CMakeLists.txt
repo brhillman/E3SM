@@ -40,6 +40,7 @@ add_library(eamxx_field
   utils/reductions.cpp
   utils/transpose.cpp
   utils/vert_contraction.cpp
+  utils/vert_extremum.cpp
   utils/views_are_equal.cpp
 )
 

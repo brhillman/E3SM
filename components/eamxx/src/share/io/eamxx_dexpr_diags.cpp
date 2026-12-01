@@ -291,6 +291,16 @@ const dexpr::FunctionRegistry& eamxx_registry ()
            .min_positional = 1, .max_positional = 1,
            .keywords = {{"weights",false}},
            .example = "T_mid.sum('lev',weights=dz)"});
+    r.add({.name = "max",
+           .desc = "maximum over 'lev', e.g. column-maximum (composite) reflectivity",
+           .min_positional = 1, .max_positional = 1,
+           .keywords = {},
+           .example = "diag_equiv_reflectivity.max('lev')"});
+    r.add({.name = "min",
+           .desc = "minimum over 'lev'",
+           .min_positional = 1, .max_positional = 1,
+           .keywords = {},
+           .example = "T_mid.min('lev')"});
     r.add({.name = "broadcast_like",
            .desc = "value repeated along the dims of another field that it lacks",
            .min_positional = 1, .max_positional = 1,
@@ -441,6 +451,18 @@ void translate_call (const Call& call, const ast::Expression& self,
         params.set<std::string>("weight_name",name_of(*weights));
       }
     }
+    return;
+  }
+
+  if (call.name=="max" or call.name=="min") {
+    const auto dim = string_arg(*call.positional[0],"the dimension");
+    EKAT_REQUIRE_MSG (dim=="lev",
+        "Error! Unknown dimension in " + call.name + "().\n"
+        " - expression: " + ast::to_string(self) + "\n"
+        " - input: '" + dim + "'\n"
+        " - valid dimensions: 'lev'\n");
+    diag_name = "VertContract";
+    params.set<std::string>("contract_method",call.name);
     return;
   }
 
