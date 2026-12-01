@@ -67,6 +67,24 @@ It is important to note that in the case of dp- and dz-weighted
 reductions, the field provided to the reduction utility must be
 at least 2 in rank, e.g., (ncol, nlev).
 
+With a field `W` as weights, the reduction follows xarray's weighted
+reductions when `X` is masked: the sum skips invalid levels, so a column with
+none gives 0, and the mean divides by the sum of `W` over the valid levels
+only, and is missing where that is 0.
+
+### Vertical extrema
+
+`X.max('lev')` and `X.min('lev')` give the largest and smallest value of `X`
+across the levels, in the units of `X`. They take no weights. For example,
+`diag_equiv_reflectivity.max('lev')` is the column-maximum (composite) radar
+reflectivity. If `X` is masked, invalid levels are skipped, and the result is
+missing in columns with no valid level.
+
+| Reduction | Description |
+| --------- | ----------- |
+| `X.max('lev')` | Maximum across all levels |
+| `X.min('lev')` | Minimum across all levels |
+
 ## Zonal reduction
 
 We currently have a utility to calculate zonal averages online.

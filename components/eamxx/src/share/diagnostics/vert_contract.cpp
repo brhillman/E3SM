@@ -19,11 +19,12 @@ VertContract(const ekat::Comm &comm,
 
   m_field_in_names.push_back(m_field_name);
 
-  // we support either sum or avg
+  // we support sum, avg, max, or min
   m_contract_method = m_params.get<std::string>("contract_method");
   EKAT_REQUIRE_MSG(
-      m_contract_method == "avg" || m_contract_method == "sum",
-      "Error! VertContract only supports 'avg' or 'sum' as contract_method.\n"
+      m_contract_method == "avg" || m_contract_method == "sum" ||
+      m_contract_method == "max" || m_contract_method == "min",
+      "Error! VertContract only supports 'avg', 'sum', 'max', or 'min' as contract_method.\n"
       " - contract_method: " + m_contract_method + "\n");
   // we support either dp or dz weighting, or no weighting at all (none)
   m_weighting_method = m_params.get<std::string>("weighting_method", "none");
@@ -31,6 +32,13 @@ VertContract(const ekat::Comm &comm,
       m_weighting_method == "dp" || m_weighting_method == "dz" || m_weighting_method == "none",
       "Error! VertContract only supports 'dp' or 'dz' or 'none' as weighting_method.\n"
       " - weighting_method: " + m_weighting_method + "\n");
+
+  // An extremum (max/min) takes no weights
+  if (is_extremum()) {
+    EKAT_REQUIRE_MSG(m_weighting_method == "none",
+        "Error! VertContract with contract_method '" + m_contract_method + "' takes no weights.\n"
+        " - weighting_method: " + m_weighting_method + "\n");
+  }
 
   if (m_weighting_method == "dp") {
     m_field_in_names.push_back("pseudo_density");
@@ -68,6 +76,19 @@ void VertContract::initialize_impl()
                    " - field layout: " + layout.to_string() + "\n");
 
   auto diag_units = fid.get_units();
+
+  if (is_extremum()) {
+    // Same units as the field, and no weights: just the output
+    auto d_fid = fid.clone(m_field_name + "_vert_" + m_contract_method)
+                    .reset_layout(layout.clone().strip_dim(LEV));
+    m_diagnostic_output = Field(d_fid,true);
+    // With a masked input, a column with no valid level has no extremum
+    if (f.has_valid_mask()) {
+      m_diagnostic_output.create_valid_mask(Field::MaskInit::None);
+      m_diagnostic_output.get_header().set_may_be_filled(true);
+    }
+    return;
+  }
 
   auto w_units = none;
   // set up the weighting field
@@ -129,6 +150,16 @@ void VertContract::compute_impl()
 {
   const auto &f = m_fields_in.at(m_field_name);
   auto& d = m_diagnostic_output;
+
+  if (is_extremum()) {
+    // vert_max/vert_min skip invalid entries and set d's valid_mask, if any
+    if (m_contract_method == "max") {
+      vert_max(d, f);
+    } else {
+      vert_min(d, f);
+    }
+    return;
+  }
 
   // Update the weights; if weighting by dp, we need to scale by 1/g
   if (m_weighting_method == "dp") {

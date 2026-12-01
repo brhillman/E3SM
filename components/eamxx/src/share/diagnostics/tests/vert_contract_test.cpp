@@ -1,5 +1,9 @@
 #include <catch2/catch.hpp>
 
+#include <algorithm>
+#include <cmath>
+#include <limits>
+
 #include "share/util/eamxx_universal_constants.hpp"
 #include "share/diagnostics/register_diagnostics.hpp"
 #include "share/physics/physics_constants.hpp"
@@ -49,6 +53,111 @@ TEST_CASE("vert_contract") {
     params.set<std::string>("contract_method", "xyz");
     // Invalid contract_method -> throws in constructor
     REQUIRE_THROWS(diag_factory.create("VertContract", comm, params, grid));
+
+    // max/min take no weights -> throws in constructor
+    params.set<std::string>("contract_method", "max");
+    params.set<std::string>("weighting_method", "dp");
+    REQUIRE_THROWS(diag_factory.create("VertContract", comm, params, grid));
+    // (no weight_name check: this base has no weight_name option)
+  }
+
+  SECTION("max_min") {
+    // A 3D (COL x CMP x LEV) input: max/min per column and component
+    Field fin(FieldIdentifier("qc", scalar3d_layout, kg/kg, grid->name()));
+    fin.allocate_view();
+    fin.get_header().get_tracking().update_time_stamp(t0);
+    randomize_uniform(fin, seed++, -200, 200);
+    fin.sync_to_host();
+    auto f_h = fin.get_view<const Real***,Host>();
+    const int nlocal = grid->get_num_local_dofs();
+
+    for (std::string method : {"max","min"}) {
+      ekat::ParameterList params;
+      params.set("grid_name", grid->name());
+      params.set<std::string>("field_name", "qc");
+      params.set<std::string>("contract_method", method);
+      auto diag = diag_factory.create("VertContract", comm, params, grid);
+      diag->set_input_field(fin);
+      diag->initialize();
+      diag->compute(t0);
+      auto diag_f = diag->get();
+
+      // Same units as the input, no mask for an unmasked input
+      REQUIRE(diag_f.name() == "qc_vert_" + method);
+      REQUIRE(diag_f.get_header().get_identifier().get_units() == kg/kg);
+      REQUIRE(not diag_f.has_valid_mask());
+
+      diag_f.sync_to_host();
+      auto d_h = diag_f.get_view<const Real**,Host>();
+      for (int i=0; i<nlocal; ++i) {
+        for (int j=0; j<dim5; ++j) {
+          Real ref = f_h(i,j,0);
+          for (int k=1; k<nlevs; ++k) {
+            ref = method=="max" ? std::max(ref,f_h(i,j,k)) : std::min(ref,f_h(i,j,k));
+          }
+          REQUIRE(d_h(i,j)==ref);
+        }
+      }
+    }
+  }
+
+  SECTION("masked_max_min") {
+    // Column 0 has no valid level, column 1 has its first three levels invalid.
+    // Invalid entries hold a value that would win if it were not skipped.
+    Field fin(FieldIdentifier("qc", scalar2d_layout, kg/kg, grid->name()), true);
+    fin.get_header().get_tracking().update_time_stamp(t0);
+    auto& fmask = fin.create_valid_mask(Field::MaskInit::Valid);
+    fmask.sync_to_host();
+    auto fm_h = fmask.get_view<int**,Host>();
+    for (int k=0; k<nlevs; ++k) fm_h(0,k) = 0;
+    for (int k=0; k<3; ++k)     fm_h(1,k) = 0;
+    fmask.sync_to_dev();
+    const int nlocal = grid->get_num_local_dofs();
+
+    for (std::string method : {"max","min"}) {
+      randomize_uniform(fin, seed++, 1, 200);
+      fin.sync_to_host();
+      auto f_h = fin.get_view<Real**,Host>();
+      const Real winner = method=="max" ? 1e6 : -1e6;
+      for (int i=0; i<nlocal; ++i) {
+        for (int k=0; k<nlevs; ++k) {
+          if (fm_h(i,k)==0) f_h(i,k) = winner;
+        }
+      }
+      fin.sync_to_dev();
+
+      ekat::ParameterList params;
+      params.set("grid_name", grid->name());
+      params.set<std::string>("field_name", "qc");
+      params.set<std::string>("contract_method", method);
+      auto diag = diag_factory.create("VertContract", comm, params, grid);
+      diag->set_input_field(fin);
+      diag->initialize();
+      diag->compute(t0);
+      auto diag_f = diag->get();
+
+      // Masked where no level is valid
+      REQUIRE(diag_f.has_valid_mask());
+
+      diag_f.sync_to_host();
+      diag_f.get_valid_mask().sync_to_host();
+      auto d_h = diag_f.get_view<const Real*,Host>();
+      auto m_h = diag_f.get_valid_mask().get_view<const int*,Host>();
+      for (int i=0; i<nlocal; ++i) {
+        if (i==0) {
+          REQUIRE(m_h(i)==0);
+          REQUIRE(d_h(i)==constants::fill_value<Real>);
+        } else {
+          const int k0 = i==1 ? 3 : 0;
+          Real ref = f_h(i,k0);
+          for (int k=k0+1; k<nlevs; ++k) {
+            ref = method=="max" ? std::max(ref,f_h(i,k)) : std::min(ref,f_h(i,k));
+          }
+          REQUIRE(m_h(i)==1);
+          REQUIRE(d_h(i)==ref);
+        }
+      }
+    }
   }
 
   SECTION("dp_weighted_sum") {

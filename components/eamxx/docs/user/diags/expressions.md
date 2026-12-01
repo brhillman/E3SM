@@ -92,6 +92,8 @@ is an honest analogue.
 | `X.mean('col')` | `X_horiz_avg` |
 | `X.mean('lev')` | `X_vert_avg` |
 | `X.sum('lev')` | `X_vert_sum` |
+| `X.max('lev')` | `X_vert_max` (e.g. composite reflectivity) |
+| `X.min('lev')` | `X_vert_min` |
 | `X.mean('lev', weights='dp')` | `X_vert_avg_dp_weighted` |
 | `X.where(qv>0.01)` | `X_where_qv_gt_0.01` |
 | `X.derivative('p_mid')` | `X_pvert_derivative` |

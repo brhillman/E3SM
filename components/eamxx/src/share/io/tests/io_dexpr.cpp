@@ -157,6 +157,9 @@ TEST_CASE ("io_with_expressions")
         "col_qv := qv.mean('lev')",
         // A method call on a method call, bringing the column mean back to a 3d layout
         "col_qv_3d := qv.mean('lev').broadcast_like(qv)",
+        // Column extrema
+        "colmax_qv := qv.max('lev')",
+        "colmin_T := T_mid.min('lev')",
         // Regression: expands to T_mid_minus_T_mid_prev_over_dt, so the diag
         // names its field after the expansion. Without an explicit output
         // name the stream throws during setup.
@@ -209,6 +212,8 @@ TEST_CASE ("io_with_expressions")
   REQUIRE (scorpio::has_var(filename,"half"));
   REQUIRE (scorpio::has_var(filename,"col_qv"));
   REQUIRE (scorpio::has_var(filename,"col_qv_3d"));
+  REQUIRE (scorpio::has_var(filename,"colmax_qv"));
+  REQUIRE (scorpio::has_var(filename,"colmin_T"));
   // The one that used to throw during setup
   REQUIRE (scorpio::has_var(filename,"T_mid_atm_backtend"));
   REQUIRE (scorpio::has_var(filename,"neg_l"));
@@ -231,11 +236,13 @@ TEST_CASE ("io_with_expressions")
   Field half    (FieldIdentifier("half",   layout3d, kg/kg*K, gname));
   Field col_qv  (FieldIdentifier("col_qv", layout2d, kg/kg,   gname));
   Field col_qv_3d (FieldIdentifier("col_qv_3d", layout3d, kg/kg, gname));
+  Field colmax_qv (FieldIdentifier("colmax_qv", layout2d, kg/kg, gname));
+  Field colmin_T  (FieldIdentifier("colmin_T",  layout2d, K,     gname));
   Field backtend(FieldIdentifier("T_mid_atm_backtend",layout3d, K/s, gname));
   Field neg_l   (FieldIdentifier("neg_l",  layout3d, K, gname));
   Field neg_r   (FieldIdentifier("neg_r",  layout3d, K, gname));
   Field T_pos   (FieldIdentifier("T_pos",  layout3d, K, gname));
-  for (auto* f : {&prod,&shifted,&half,&col_qv,&col_qv_3d,&backtend,&neg_l,&neg_r,&T_pos}) {
+  for (auto* f : {&prod,&shifted,&half,&col_qv,&col_qv_3d,&colmax_qv,&colmin_T,&backtend,&neg_l,&neg_r,&T_pos}) {
     f->allocate_view();
     f->get_header().get_tracking().update_time_stamp(t0);
   }
@@ -243,7 +250,7 @@ TEST_CASE ("io_with_expressions")
   FieldReader reader;
   reader.set_file_specs(filename);
   reader.set_dim_decomp(grid->get_partitioned_dim_gids(),comm);
-  reader.set_fields({prod,shifted,half,col_qv,col_qv_3d,backtend,neg_l,neg_r,T_pos});
+  reader.set_fields({prod,shifted,half,col_qv,col_qv_3d,colmax_qv,colmin_T,backtend,neg_l,neg_r,T_pos});
 
   const int nlocal = grid->get_num_local_dofs();
   for (int n=1; n<=nsteps; ++n) {
@@ -253,6 +260,8 @@ TEST_CASE ("io_with_expressions")
     half.sync_to_host();
     col_qv.sync_to_host();
     col_qv_3d.sync_to_host();
+    colmax_qv.sync_to_host();
+    colmin_T.sync_to_host();
     backtend.sync_to_host();
     neg_l.sync_to_host();
     neg_r.sync_to_host();
@@ -265,6 +274,8 @@ TEST_CASE ("io_with_expressions")
     auto half_h     = half.get_view<const Real**,Host>();
     auto col_qv_h   = col_qv.get_view<const Real*,Host>();
     auto col_qv_3d_h = col_qv_3d.get_view<const Real**,Host>();
+    auto colmax_qv_h = colmax_qv.get_view<const Real*,Host>();
+    auto colmin_T_h  = colmin_T.get_view<const Real*,Host>();
     auto backtend_h = backtend.get_view<const Real**,Host>();
 
     for (int i=0; i<nlocal; ++i) {
@@ -290,6 +301,9 @@ TEST_CASE ("io_with_expressions")
         }
       }
       REQUIRE (col_qv_h(i)==qv_col_sum/nlevs);
+      // qv = n+i*(k+1) grows with k, T_mid = n-i*(k+1) falls: both extremes are at the bottom
+      REQUIRE (colmax_qv_h(i)==n+i*nlevs);
+      REQUIRE (colmin_T_h(i)==n-i*nlevs);
       for (int k=0; k<nlevs; ++k) {
         REQUIRE (col_qv_3d_h(i,k)==col_qv_h(i));
       }

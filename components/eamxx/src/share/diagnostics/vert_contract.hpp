@@ -11,10 +11,16 @@ namespace scream {
  *
  * For "sum":   out = sum_lev(weight * f * mask)
  * For "avg":   out = sum_lev(weight * f * mask) / sum_lev(weight * mask)
+ * For "max":   out = max_lev(f), over the entries with mask==1 (no weights)
+ * For "min":   out = min_lev(f), over the entries with mask==1 (no weights)
  *
  * If the input field has a valid_mask, entries with mask==0 are excluded from
  * both numerator and denominator.  Output entries where the denominator is zero
  * are filled with fill_value and the output field's valid_mask is set to 0.
+ *
+ * "max" and "min" take no weights and keep the field's units. With a masked
+ * input, the output is invalid where no level is valid. E.g., the column
+ * maximum ("composite") radar reflectivity is diag_equiv_reflectivity.max('lev').
  */
 
 class VertContract : public AbstractDiagnostic {
@@ -35,8 +41,12 @@ class VertContract : public AbstractDiagnostic {
 
   std::string m_field_name; // Input field name
 
-  // Name of contraction method (avg, sum)
+  // Name of contraction method (avg, sum, max, min)
   std::string m_contract_method;
+
+  bool is_extremum() const {
+    return m_contract_method == "max" or m_contract_method == "min";
+  }
   // Name of weighting method (dp, dz, none)
   std::string m_weighting_method;
 

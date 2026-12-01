@@ -60,6 +60,16 @@ void perturb (const Field& f,
 //  - either a 1d (nlev) or 2d (ncol,nlev) field for vert_contraction
 // For horiz, the overload with comm also performs an all_reduce across ranks
 void vert_contraction (const Field& f_out, const Field& f_in, const Field& weight);
+
+// Vertical extrema of a field, per column (and per component):
+//   f_out[j] = max_k( f_in[j,k] )   or   f_out[j] = min_k( f_in[j,k] )
+// where k runs over the last (LEV or ILEV) dimension of f_in.
+// If f_in has a valid_mask, entries with mask==0 are skipped, and where no
+// level is valid f_out is set to the fill value. If f_out has a valid_mask, it
+// is set to 1 where at least one level is valid and to 0 where none is.
+void vert_max (const Field& f_out, const Field& f_in);
+void vert_min (const Field& f_out, const Field& f_in);
+
 void horiz_contraction(const Field& f_out, const Field& f_in, const Field& weight);
 void horiz_contraction(const Field& f_out, const Field& f_in, const Field& weight, const ekat::Comm& comm);
 
