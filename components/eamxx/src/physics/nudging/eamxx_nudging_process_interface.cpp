@@ -135,11 +135,10 @@ void Nudging::create_requests()
                      << std::to_string(num_cols_global) << " does not match the number of columns in the "
                      << "mapfile " << std::to_string(num_cols_remap_b) << ".  Please check the "
                      << "model grid and/or the mapfile.");
-    EKAT_REQUIRE_MSG(m_use_weights == false,
-                     "Error! Nudging::create_requests - it seems that the user intends to use both nuding "
-                     << "from coarse data as well as weighted nudging simultaneously. This is not supported. "
-                     << "If the user wants to use both at their own risk, the user should edit the source code "
-                     << "by deleting this error message.");
+    // conus200: regional (weighted) nudging from coarse data is allowed. The
+    // weights live on the physics grid and multiply the tendency after the
+    // horizontal and vertical remaps (apply_tendency), so the two options are
+    // independent. Upstream refuses the combination as untested.
     // If we get here, we are good to go!
     m_refine_remap = true;
   } else {
