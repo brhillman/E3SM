@@ -4,8 +4,11 @@
 #include "share/physics/physics_constants.hpp"
 #include "physics/rrtmgp/shr_orb_mod_c2f.hpp"
 #include "mo_load_coefficients.h"
+#include "eam_cloud_optics_ref/eam_cloud_optics_ref.hpp"
 
+#include <algorithm>
 #include <limits>
+#include <type_traits>
 
 namespace {
 
@@ -20,6 +23,8 @@ std::string coefficients_file_sw = SCREAM_DATA_DIR "/init/rrtmgp-data-sw-g112-21
 std::string coefficients_file_lw = SCREAM_DATA_DIR "/init/rrtmgp-data-lw-g128-210809.nc";
 std::string cloud_optics_file_sw = SCREAM_DATA_DIR "/init/rrtmgp-cloud-optics-coeffs-sw.nc";
 std::string cloud_optics_file_lw = SCREAM_DATA_DIR "/init/rrtmgp-cloud-optics-coeffs-lw.nc";
+std::string eam_liq_optics_file  = SCREAM_DATA_DIR "/../cam/physprops/F_nwvl200_mu20_lam50_res64_t298_c080428.nc";
+std::string eam_ice_optics_file  = SCREAM_DATA_DIR "/../cam/physprops/iceoptics_c080917.nc";
 
 using interface_t = scream::rrtmgp::rrtmgp_interface<>;
 using pool_t = interface_t::pool_t;
@@ -885,4 +890,106 @@ TEST_CASE("rrtmgp_aerocom_cloudtop_k") {
   scream::finalize_kls();
 }
 
+}
+
+TEST_CASE("rrtmgp_test_eam_cloud_optics_k") {
+  // Check the C++ port of EAM's cloud optics (cloud_optics_scheme: eam) against values
+  // computed by EAM's own Fortran (cloud_rad_props.F90 + interpolate_data.F90, with the
+  // combination from cam_optics.F90, the SW band reordering from radiation.F90 and the
+  // low-cloud-fraction limiter from micro_p3_interface.F90). The reference values and the
+  // generator are in tests/eam_cloud_optics_ref.
+  namespace ref = eam_cloud_optics_ref;
+  using namespace ekat::logger;
+  using logger_t = Logger<LogNoFile,LogRootRank>;
+  ekat::Comm comm(MPI_COMM_WORLD);
+  auto logger = std::make_shared<logger_t>("",LogLevel::info,comm);
+
+  scream::init_kls();
+  pool_t::init(10000);
+
+  const int ncol = ref::npts;
+  const int nlay = 1;
+  GasConcsK<scream::Real, Kokkos::LayoutRight, DefaultDevice> gas_concs;
+  string1dv gas_names = {"h2o", "co2", "o3", "n2o", "co", "ch4", "o2", "n2"};
+  gas_concs.init(gas_names,ncol,nlay);
+  interface_t::rrtmgp_initialize(gas_concs, coefficients_file_sw, coefficients_file_lw,
+                                 cloud_optics_file_sw, cloud_optics_file_lw, logger);
+  // This also checks the SW/LW band order of the EAM tables against the RRTMGP band limits
+  interface_t::eam_cloud_optics_initialize(eam_liq_optics_file, eam_ice_optics_file, logger);
+  const auto& eam = *interface_t::eam_cloud_optics_k;
+  REQUIRE(eam.nswbands == ref::nswbands);
+  REQUIRE(eam.nlwbands == ref::nlwbands);
+
+  // Inputs
+  auto cld  = real2dk("cld",  ncol, nlay);
+  auto mu   = real2dk("mu",   ncol, nlay);
+  auto lamc = real2dk("lamc", ncol, nlay);
+  auto rei  = real2dk("rei",  ncol, nlay);
+  auto lwp  = real2dk("lwp",  ncol, nlay);
+  auto iwp  = real2dk("iwp",  ncol, nlay);
+  {
+    auto h_cld = Kokkos::create_mirror_view(cld);   auto h_mu  = Kokkos::create_mirror_view(mu);
+    auto h_lam = Kokkos::create_mirror_view(lamc);  auto h_rei = Kokkos::create_mirror_view(rei);
+    auto h_lwp = Kokkos::create_mirror_view(lwp);   auto h_iwp = Kokkos::create_mirror_view(iwp);
+    for (int i = 0; i < ncol; ++i) {
+      h_cld(i,0) = ref::cld[i];  h_mu(i,0)  = ref::mu[i];  h_lam(i,0) = ref::lamc[i];
+      h_rei(i,0) = ref::rei[i];  h_lwp(i,0) = ref::lwp[i]; h_iwp(i,0) = ref::iwp[i];
+    }
+    Kokkos::deep_copy(cld, h_cld); Kokkos::deep_copy(mu, h_mu);   Kokkos::deep_copy(lamc, h_lam);
+    Kokkos::deep_copy(rei, h_rei); Kokkos::deep_copy(lwp, h_lwp); Kokkos::deep_copy(iwp, h_iwp);
+  }
+
+  // Compute
+  auto tau_sw = real3dk("tau_sw", ncol, nlay, ref::nswbands);
+  auto ssa_sw = real3dk("ssa_sw", ncol, nlay, ref::nswbands);
+  auto g_sw   = real3dk("g_sw",   ncol, nlay, ref::nswbands);
+  auto tau_lw = real3dk("tau_lw", ncol, nlay, ref::nlwbands);
+  eam.compute_sw(ncol, nlay, lwp, iwp, mu, lamc, rei, cld, tau_sw, ssa_sw, g_sw);
+  eam.compute_lw(ncol, nlay, lwp, iwp, mu, lamc, rei, cld, tau_lw);
+  Kokkos::fence();
+  auto h_tau_sw = chc(tau_sw);
+  auto h_ssa_sw = chc(ssa_sw);
+  auto h_g_sw   = chc(g_sw);
+  auto h_tau_lw = chc(tau_lw);
+
+  // Compare. Same table values and the same interpolation, but a different order of
+  // operations, so allow round-off. Where there is no cloud (tau = 0) EAM sets ssa = 1,
+  // g = 0 while we leave 0, 0: these do not matter (and RRTMGP's LUT optics also give 0),
+  // so ssa and g are only compared where tau > 0.
+  const double rtol = std::is_same<scream::Real,double>::value ? 1e-10 : 1e-4;
+  auto close = [&](const double a, const double b) {
+    return std::abs(a - b) <= rtol * std::max(std::abs(b), 1e-30);
+  };
+  int nfail = 0;
+  auto check = [&](const char* name, const int i, const int b, const double got, const double want) {
+    if ((want == 0 && got != 0) || (want != 0 && !close(got, want))) {
+      if (++nfail <= 20) {
+        logger->error("EAM cloud optics mismatch: {} point {} band {}: got {:.17g}, EAM Fortran {:.17g}\n",
+                      name, i, b, got, want);
+      }
+    }
+  };
+  int nonzero_sw = 0;
+  for (int i = 0; i < ncol; ++i) {
+    for (int b = 0; b < ref::nswbands; ++b) {
+      check("tau_sw", i, b, h_tau_sw(i,0,b), ref::tau_sw[i][b]);
+      if (ref::tau_sw[i][b] > 0) {
+        ++nonzero_sw;
+        check("ssa_sw", i, b, h_ssa_sw(i,0,b), ref::ssa_sw[i][b]);
+        check("g_sw",   i, b, h_g_sw(i,0,b),   ref::g_sw[i][b]);
+      }
+    }
+    for (int b = 0; b < ref::nlwbands; ++b) {
+      check("tau_lw", i, b, h_tau_lw(i,0,b), ref::tau_lw[i][b]);
+    }
+  }
+  // Make sure the reference exercises both cloudy and clear points
+  REQUIRE(nonzero_sw > ncol*ref::nswbands/2);
+  REQUIRE(nonzero_sw < ncol*ref::nswbands);
+  REQUIRE(nfail == 0);
+
+  interface_t::rrtmgp_finalize();
+  gas_concs.reset();
+  pool_t::finalize();
+  scream::finalize_kls();
 }

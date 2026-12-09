@@ -84,6 +84,16 @@ foreach (file IN ITEMS ${RRTMGP_TABLES})
   GetInputFile(${file} TARGETS scream_rrtmgp)
 endforeach()
 
+# EAM cloud optics tables (cloud_optics_scheme: eam). Needed at runtime only when that
+# option is used, but always by the unit tests.
+set (EAM_CLOUD_OPTICS_TABLES
+  cam/physprops/F_nwvl200_mu20_lam50_res64_t298_c080428.nc
+  cam/physprops/iceoptics_c080917.nc
+)
+foreach (file IN ITEMS ${EAM_CLOUD_OPTICS_TABLES})
+  GetInputFile(${file} TARGETS scream_rrtmgp)
+endforeach()
+
 # Build tests
 if (NOT SCREAM_LIB_ONLY)
   # Some utils for the tests. Build them only once, for all execs that might need them
