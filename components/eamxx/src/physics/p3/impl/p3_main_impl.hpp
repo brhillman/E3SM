@@ -333,6 +333,23 @@ Int Functions<S,D>
       ovap_liq_exchange, ze_rain, ze_ice, diag_vm_qi, odiag_eff_radius_qi, diag_diam_qi,
       orho_qi, odiag_equiv_refl, odiag_eff_radius_qc, odiag_eff_radius_qr, runtime_options);
 
+    // Optionally export the final cloud droplet size distribution parameters.
+    // NOTE: get_cloud_dsd2 in part3 only resets mu_c/lamc where qc >= qsmall, so
+    // elsewhere the workspace may hold stale values from earlier in the step; zero them.
+    if (diagnostic_outputs.diag_mu_c.size() > 0 && diagnostic_outputs.diag_lamc.size() > 0) {
+      team.team_barrier();
+      const auto odiag_mu_c = ekat::subview(diagnostic_outputs.diag_mu_c, i);
+      const auto odiag_lamc = ekat::subview(diagnostic_outputs.diag_lamc, i);
+      Kokkos::parallel_for(
+        Kokkos::TeamVectorRange(team, nk_pack), [&] (Int k) {
+          const auto qc_gt_small = oqc(k) >= C::QSMALL;
+          odiag_mu_c(k) = 0;
+          odiag_lamc(k) = 0;
+          odiag_mu_c(k).set(qc_gt_small, mu_c(k));
+          odiag_lamc(k).set(qc_gt_small, lamc(k));
+      });
+    }
+
     //
     // merge ice categories with similar properties
 

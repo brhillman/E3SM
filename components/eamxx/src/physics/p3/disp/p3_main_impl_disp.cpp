@@ -346,6 +346,22 @@ Int Functions<Real,DefaultDevice>
     rho_qi, diag_equiv_reflectivity, diag_eff_radius_qc, diag_eff_radius_qr, nucleationPossible, hydrometeorsPresent,
     runtime_options);
 
+  // Optionally export the final cloud droplet size distribution parameters
+  // (see the note in p3_main_internal: zero where qc < qsmall).
+  if (diagnostic_outputs.diag_mu_c.size() > 0 && diagnostic_outputs.diag_lamc.size() > 0) {
+    auto diag_mu_c = diagnostic_outputs.diag_mu_c;
+    auto diag_lamc = diagnostic_outputs.diag_lamc;
+    Kokkos::parallel_for(
+      "p3_export_cloud_dsd",
+      Kokkos::MDRangePolicy<ExeSpace, Kokkos::Rank<2>>({0, 0}, {nj, nk_pack}), KOKKOS_LAMBDA (int i, int k) {
+        const auto qc_gt_small = qc(i,k) >= C::QSMALL;
+        diag_mu_c(i,k) = 0;
+        diag_lamc(i,k) = 0;
+        diag_mu_c(i,k).set(qc_gt_small, mu_c(i,k));
+        diag_lamc(i,k).set(qc_gt_small, lamc(i,k));
+    });
+  }
+
   //
   // merge ice categories with similar properties
 

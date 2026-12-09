@@ -14,6 +14,7 @@
 #include "examples/all-sky/mo_load_cloud_coefficients.h"
 
 #include "rrtmgp_utils.hpp"
+#include "eamxx_rrtmgp_eam_cloud_optics.hpp"
 
 #include "share/physics/physics_constants.hpp"
 
@@ -56,6 +57,7 @@ using int3dk  = view_t<int***>;
 
 using gas_optics_t   = GasOpticsRRTMGPK<RealT, LayoutT, DeviceT>;
 using cloud_optics_t = CloudOpticsK<RealT, LayoutT, DeviceT>;
+using eam_cloud_optics_t = EamCloudOpticsK<RealT, LayoutT, DeviceT>;
 using gas_concs_t    = GasConcsK<RealT, LayoutT, DeviceT>;
 using fluxes_t       = FluxesBybandK<RealT, LayoutT, DeviceT>;
 using fluxes_broadband_t = FluxesBroadbandK<RealT, LayoutT, DeviceT>;
@@ -79,6 +81,9 @@ static inline std::unique_ptr<gas_optics_t> k_dist_lw_k;
  */
 static inline std::unique_ptr<cloud_optics_t> cloud_optics_sw_k;
 static inline std::unique_ptr<cloud_optics_t> cloud_optics_lw_k;
+// Optional EAM/SCREAMv0 cloud optics (P3 droplet PSD-aware liquid + Mitchell ice).
+// When set, these replace the RRTMGP look-up-table cloud optics in rrtmgp_main.
+static inline std::unique_ptr<eam_cloud_optics_t> eam_cloud_optics_k;
 
 /*
  * Flag to indicate whether or not we have initialized RRTMGP
@@ -279,7 +284,8 @@ static void rrtmgp_main(
   const real3dk &lw_bnd_flux_up, const real3dk &lw_bnd_flux_dn,
   const Real tsi_scaling,
   const std::shared_ptr<spdlog::logger>& logger,
-  const bool extra_clnclrsky_diag = false, const bool extra_clnsky_diag = false)
+  const bool extra_clnclrsky_diag = false, const bool extra_clnsky_diag = false,
+  const creal2dk &mu_c = creal2dk(), const creal2dk &lamc = creal2dk())
 {
   const int sw_nband = k_dist_sw_k->get_nband();
   const int lw_nband = k_dist_lw_k->get_nband();
@@ -404,8 +410,17 @@ static void rrtmgp_main(
 #endif
 
   // Convert cloud physical properties to optical properties for input to RRTMGP
-  optical_props2_t clouds_sw = get_cloud_optics_sw(ncol, nlay, *cloud_optics_sw_k, *k_dist_sw_k, lwp, iwp, rel, rei, sw_cloud_band2gpt_mem, sw_cloud_gpt2band_mem, sw_cloud_tau_mem, sw_cloud_ssa_mem, sw_cloud_g_mem);
-  optical_props1_t clouds_lw = get_cloud_optics_lw(ncol, nlay, *cloud_optics_lw_k, *k_dist_lw_k, lwp, iwp, rel, rei, lw_cloud_band2gpt_mem, lw_cloud_gpt2band_mem, lw_cloud_tau_mem);
+  optical_props2_t clouds_sw;
+  optical_props1_t clouds_lw;
+  if (eam_cloud_optics_k) {
+    EKAT_REQUIRE_MSG(mu_c.size() > 0 && lamc.size() > 0,
+                     "Error! EAM cloud optics requires the cloud droplet PSD parameters mu_c and lamc.\n");
+    clouds_sw = get_eam_cloud_optics_sw(ncol, nlay, *eam_cloud_optics_k, *k_dist_sw_k, lwp, iwp, mu_c, lamc, rei, cldfrac, sw_cloud_band2gpt_mem, sw_cloud_gpt2band_mem, sw_cloud_tau_mem, sw_cloud_ssa_mem, sw_cloud_g_mem);
+    clouds_lw = get_eam_cloud_optics_lw(ncol, nlay, *eam_cloud_optics_k, *k_dist_lw_k, lwp, iwp, mu_c, lamc, rei, cldfrac, lw_cloud_band2gpt_mem, lw_cloud_gpt2band_mem, lw_cloud_tau_mem);
+  } else {
+    clouds_sw = get_cloud_optics_sw(ncol, nlay, *cloud_optics_sw_k, *k_dist_sw_k, lwp, iwp, rel, rei, sw_cloud_band2gpt_mem, sw_cloud_gpt2band_mem, sw_cloud_tau_mem, sw_cloud_ssa_mem, sw_cloud_g_mem);
+    clouds_lw = get_cloud_optics_lw(ncol, nlay, *cloud_optics_lw_k, *k_dist_lw_k, lwp, iwp, rel, rei, lw_cloud_band2gpt_mem, lw_cloud_gpt2band_mem, lw_cloud_tau_mem);
+  }
   Kokkos::deep_copy(cld_tau_sw_bnd, clouds_sw.tau);
   Kokkos::deep_copy(cld_tau_lw_bnd, clouds_lw.tau);
 
@@ -497,6 +512,10 @@ static void rrtmgp_main(
 static void rrtmgp_finalize(bool verbose=true)
 {
   initialized_k = false;
+  if (eam_cloud_optics_k) {
+    eam_cloud_optics_k->finalize();
+    eam_cloud_optics_k = nullptr;
+  }
   k_dist_sw_k->finalize();
   k_dist_lw_k->finalize();
   cloud_optics_sw_k->finalize(); //~CloudOptics();
@@ -506,6 +525,23 @@ static void rrtmgp_finalize(bool verbose=true)
   cloud_optics_sw_k = nullptr;
   cloud_optics_lw_k = nullptr;
   pool_t::finalize(verbose);
+}
+
+/*
+ * Switch cloud optics to the EAM/SCREAMv0 scheme (gamma-PSD Mie liquid optics indexed by
+ * P3's mu_c/lamc, and Mitchell ice optics indexed by dei = 2*rei). Must be called after
+ * rrtmgp_initialize, since the band limits of the gas optics are used to check band order.
+ */
+static void eam_cloud_optics_initialize(const std::string& liq_optics_file, const std::string& ice_optics_file,
+                                        const std::shared_ptr<spdlog::logger>& logger)
+{
+  EKAT_REQUIRE_MSG(k_dist_sw_k && k_dist_lw_k, "Error! eam_cloud_optics_initialize called before rrtmgp_initialize.\n");
+  eam_cloud_optics_k = std::make_unique<eam_cloud_optics_t>();
+  eam_cloud_optics_k->load(liq_optics_file, ice_optics_file,
+                           k_dist_sw_k->get_band_lims_wavenumber(), k_dist_lw_k->get_band_lims_wavenumber());
+  if (logger) {
+    logger->info("RRTMGP: using EAM cloud optics; liquid: " + liq_optics_file + ", ice: " + ice_optics_file + "\n");
+  }
 }
 
 /*
@@ -1406,6 +1442,34 @@ static optical_props1_t get_cloud_optics_lw(
   pool_t::dealloc(rei_limited);
 
   // Return optics
+  return clouds;
+}
+
+static optical_props2_t get_eam_cloud_optics_sw(
+  const int ncol, const int nlay,
+  const eam_cloud_optics_t &eam_optics, gas_optics_t &kdist,
+  const real2dk &lwp, const real2dk &iwp, const creal2dk &mu_c, const creal2dk &lamc,
+  const creal2dk &rei, const real2dk &cldfrac,
+  const int2dk& sw_band2gpt_mem, const int1dk& sw_gpt2band_mem, const real3dk& sw_tau_mem, const real3dk& sw_ssa_mem, const real3dk& sw_g_mem) {
+
+  optical_props2_t clouds;
+  clouds.init_no_alloc(kdist.get_band_lims_wavenumber(), sw_band2gpt_mem, sw_gpt2band_mem);
+  clouds.alloc_2str_no_alloc(ncol, nlay, sw_tau_mem, sw_ssa_mem, sw_g_mem);
+  eam_optics.compute_sw(ncol, nlay, lwp, iwp, mu_c, lamc, rei, cldfrac, clouds.tau, clouds.ssa, clouds.g);
+  return clouds;
+}
+
+static optical_props1_t get_eam_cloud_optics_lw(
+  const int ncol, const int nlay,
+  const eam_cloud_optics_t &eam_optics, gas_optics_t &kdist,
+  const real2dk &lwp, const real2dk &iwp, const creal2dk &mu_c, const creal2dk &lamc,
+  const creal2dk &rei, const real2dk &cldfrac,
+  const int2dk& lw_band2gpt_mem, const int1dk& lw_gpt2band_mem, const real3dk& lw_tau_mem) {
+
+  optical_props1_t clouds;
+  clouds.init_no_alloc(kdist.get_band_lims_wavenumber(), lw_band2gpt_mem, lw_gpt2band_mem);
+  clouds.alloc_1scl_no_alloc(ncol, nlay, lw_tau_mem);
+  eam_optics.compute_lw(ncol, nlay, lwp, iwp, mu_c, lamc, rei, cldfrac, clouds.tau);
   return clouds;
 }
 

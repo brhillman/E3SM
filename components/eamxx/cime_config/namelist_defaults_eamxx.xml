@@ -631,6 +631,10 @@ be lost if SCREAM_HACK_XML is not enabled.
       <rrtmgp_coefficients_file_lw type="file">${DIN_LOC_ROOT}/atm/scream/init/rrtmgp-data-lw-g128-210809.nc</rrtmgp_coefficients_file_lw>
       <rrtmgp_cloud_optics_file_sw type="file">${DIN_LOC_ROOT}/atm/scream/init/rrtmgp-cloud-optics-coeffs-sw.nc</rrtmgp_cloud_optics_file_sw>
       <rrtmgp_cloud_optics_file_lw type="file">${DIN_LOC_ROOT}/atm/scream/init/rrtmgp-cloud-optics-coeffs-lw.nc</rrtmgp_cloud_optics_file_lw>
+      <cloud_optics_scheme type="string" valid_values="rrtmgp,eam"
+                           doc="Cloud optics: rrtmgp = RRTMGP look-up tables indexed by effective size; eam = EAM/SCREAMv0 optics (gamma-PSD Mie liquid optics indexed by P3's mu_qc/lambda_qc, Mitchell ice optics indexed by effective diameter)">rrtmgp</cloud_optics_scheme>
+      <eam_liq_optics_file type="file" doc="Liquid cloud optics table used when cloud_optics_scheme=eam">${DIN_LOC_ROOT}/atm/cam/physprops/F_nwvl200_mu20_lam50_res64_t298_c080428.nc</eam_liq_optics_file>
+      <eam_ice_optics_file type="file" doc="Ice cloud optics table used when cloud_optics_scheme=eam">${DIN_LOC_ROOT}/atm/cam/physprops/iceoptics_c080917.nc</eam_ice_optics_file>
       <column_chunk_size>1280</column_chunk_size>
       <!-- Radiatively active gases; surface values set to F2010 settings taken from EAM  -->
       <!-- Note that h2o concentrations are just taken from qv, o3 is prescribed for now, -->

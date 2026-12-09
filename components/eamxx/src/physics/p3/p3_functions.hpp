@@ -264,6 +264,11 @@ template <typename ScalarT, typename DeviceT> struct Functions {
     view_2d<Pack> nevapr;
     // Equivalent radar reflectivity [dBz]
     view_2d<Pack> diag_equiv_reflectivity;
+    // OPTIONAL (filled only if allocated): final in-cloud cloud droplet gamma size
+    // distribution parameters, e.g. for size-distribution-aware cloud optics in radiation.
+    // Shape parameter mu_c [-] and slope parameter lamc [m-1]; both 0 where qc < qsmall.
+    view_2d<Pack> diag_mu_c;
+    view_2d<Pack> diag_lamc;
   };
 
   // This struct stores time stepping and grid-index-related information.

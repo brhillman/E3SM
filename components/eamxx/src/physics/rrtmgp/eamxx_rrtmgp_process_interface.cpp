@@ -151,6 +151,18 @@ void RRTMGPRadiation::create_requests() {
   add_field<Required>("cldfrac_tot", scalar3d_mid, none, grid_name);
   add_field<Required>("eff_radius_qc", scalar3d_mid, micron, grid_name);
   add_field<Required>("eff_radius_qi", scalar3d_mid, micron, grid_name);
+
+  // Cloud optics scheme: "rrtmgp" (RRTMGP look-up tables indexed by effective size) or
+  // "eam" (EAM/SCREAMv0 optics: gamma-PSD Mie liquid optics indexed by P3's droplet PSD
+  // parameters, and Mitchell ice optics indexed by effective diameter)
+  const auto cloud_optics_scheme = m_params.get<std::string>("cloud_optics_scheme", "rrtmgp");
+  EKAT_REQUIRE_MSG(cloud_optics_scheme == "rrtmgp" || cloud_optics_scheme == "eam",
+                   "Error! Unsupported cloud_optics_scheme '" + cloud_optics_scheme + "'; valid values: rrtmgp, eam.\n");
+  m_eam_cloud_optics = (cloud_optics_scheme == "eam");
+  if (m_eam_cloud_optics) {
+    add_field<Required>("mu_qc",     scalar3d_mid, none, grid_name);
+    add_field<Required>("lambda_qc", scalar3d_mid, 1/m,  grid_name);
+  }
   add_field<Required>("qv",scalar3d_mid,kg/kg,grid_name);
   add_field<Required>("surf_lw_flux_up",scalar2d,W/(m*m),grid_name);
   // Set of required gas concentration fields
@@ -378,6 +390,10 @@ void RRTMGPRadiation::init_buffers(const ATMBufferManager &buffer_manager)
   mem += m_buffer.eff_radius_qc_k.size();
   m_buffer.eff_radius_qi_k = decltype(m_buffer.eff_radius_qi_k)(mem, m_col_chunk_size, m_nlay);
   mem += m_buffer.eff_radius_qi_k.size();
+  m_buffer.mu_qc_k = decltype(m_buffer.mu_qc_k)(mem, m_col_chunk_size, m_nlay);
+  mem += m_buffer.mu_qc_k.size();
+  m_buffer.lambda_qc_k = decltype(m_buffer.lambda_qc_k)(mem, m_col_chunk_size, m_nlay);
+  mem += m_buffer.lambda_qc_k.size();
   m_buffer.tmp2d_k = decltype(m_buffer.tmp2d_k)(mem, m_col_chunk_size, m_nlay);
   mem += m_buffer.tmp2d_k.size();
   m_buffer.lwp_k = decltype(m_buffer.lwp_k)(mem, m_col_chunk_size, m_nlay);
@@ -545,6 +561,12 @@ void RRTMGPRadiation::initialize_impl(const RunType /* run_type */) {
           m_atm_logger,
           multiplier
   );
+  if (m_eam_cloud_optics) {
+    interface_t::eam_cloud_optics_initialize(
+          m_params.get<std::string>("eam_liq_optics_file"),
+          m_params.get<std::string>("eam_ice_optics_file"),
+          m_atm_logger);
+  }
 
   // Set property checks for fields in this process
   add_invariant_check<FieldWithinIntervalCheck>(get_field_out("T_mid"),m_grid,100.0, 500.0,false);
@@ -586,6 +608,11 @@ void RRTMGPRadiation::run_impl (const double dt) {
   auto d_cldfrac_tot = get_field_in("cldfrac_tot").get_view<const Real**>();
   auto d_rel = get_field_in("eff_radius_qc").get_view<const Real**>();
   auto d_rei = get_field_in("eff_radius_qi").get_view<const Real**>();
+  decltype(d_rel) d_mu_qc, d_lambda_qc;
+  if (m_eam_cloud_optics) {
+    d_mu_qc     = get_field_in("mu_qc").get_view<const Real**>();
+    d_lambda_qc = get_field_in("lambda_qc").get_view<const Real**>();
+  }
   auto d_surf_lw_flux_up = get_field_in("surf_lw_flux_up").get_view<const Real*>();
   // Output fields
   auto d_tmid = get_field_out("T_mid").get_view<Real**>();
@@ -785,6 +812,11 @@ void RRTMGPRadiation::run_impl (const double dt) {
       auto cldfrac_tot_k     = m_buffer.cldfrac_tot_k;
       auto rel_k             = conv.subview2d(d_rel, m_buffer.eff_radius_qc_k, m_nlay);
       auto rei_k             = conv.subview2d(d_rei, m_buffer.eff_radius_qi_k, m_nlay);
+      decltype(rei_k) mu_qc_k, lambda_qc_k;
+      if (m_eam_cloud_optics) {
+        mu_qc_k     = conv.subview2d(d_mu_qc, m_buffer.mu_qc_k, m_nlay);
+        lambda_qc_k = conv.subview2d(d_lambda_qc, m_buffer.lambda_qc_k, m_nlay);
+      }
       auto sw_flux_up_k      = conv.subview2d(d_sw_flux_up, m_buffer.sw_flux_up_k, m_nlay+1);
       auto sw_flux_dn_k      = conv.subview2d(d_sw_flux_dn, m_buffer.sw_flux_dn_k, m_nlay+1);
       auto sw_flux_dn_dir_k  = conv.subview2d(d_sw_flux_dn_dir, m_buffer.sw_flux_dn_dir_k, m_nlay+1);
@@ -1050,7 +1082,8 @@ void RRTMGPRadiation::run_impl (const double dt) {
         lw_clnsky_flux_up_k, lw_clnsky_flux_dn_k,
         sw_bnd_flux_up_k, sw_bnd_flux_dn_k, sw_bnd_flux_dir_k, lw_bnd_flux_up_k, lw_bnd_flux_dn_k,
         eccf, m_atm_logger,
-        m_extra_clnclrsky_diag, m_extra_clnsky_diag
+        m_extra_clnclrsky_diag, m_extra_clnsky_diag,
+        mu_qc_k, lambda_qc_k
       );
                    );
 

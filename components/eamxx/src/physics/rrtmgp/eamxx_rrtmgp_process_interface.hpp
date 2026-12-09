@@ -140,7 +140,7 @@ public:
   // Structure for storing local variables initialized using the ATMBufferManager
   struct Buffer {
     static constexpr int num_1d_ncol        = 8;
-    static constexpr int num_2d_nlay        = 16;
+    static constexpr int num_2d_nlay        = 18;
     static constexpr int num_2d_nlay_p1     = 23;
     static constexpr int num_2d_nswbands    = 2;
     static constexpr int num_3d_nlev_nswbands = 4;
@@ -172,6 +172,8 @@ public:
     ureal2dk cldfrac_tot_k;
     ureal2dk eff_radius_qc_k;
     ureal2dk eff_radius_qi_k;
+    ureal2dk mu_qc_k;
+    ureal2dk lambda_qc_k;
     ureal2dk tmp2d_k;
     ureal2dk lwp_k;
     ureal2dk iwp_k;
@@ -236,6 +238,9 @@ protected:
 
   // Computes total number of bytes needed for local variables
   size_t requested_buffer_size_in_bytes() const;
+
+  // Use EAM/SCREAMv0 cloud optics instead of the RRTMGP look-up tables
+  bool m_eam_cloud_optics = false;
 
   // Set local variables using memory provided by
   // the ATMBufferManager

@@ -125,6 +125,10 @@ void P3Microphysics::create_requests()
   add_field<Computed>("precip_total_tend",       scalar3d_layout_mid, kg/(kg*s), grid_name, ps);
   add_field<Computed>("nevapr",                  scalar3d_layout_mid, kg/(kg*s), grid_name, ps);
   add_field<Computed>("diag_equiv_reflectivity", scalar3d_layout_mid, none,      grid_name, ps);
+  // In-cloud cloud droplet gamma size distribution parameters (0 where there is no cloud
+  // water), used e.g. by size-distribution-aware ("eam") cloud optics in RRTMGP.
+  add_field<Computed>("mu_qc",                   scalar3d_layout_mid, none,      grid_name, ps);
+  add_field<Computed>("lambda_qc",               scalar3d_layout_mid, 1/m,       grid_name, ps);
   if (runtime_options.extra_p3_diags) {
     add_field<Computed>("qr2qv_evap",          scalar3d_layout_mid, kg/kg/s,  grid_name, ps);
     add_field<Computed>("qi2qv_sublim",        scalar3d_layout_mid, kg/kg/s,  grid_name, ps);
@@ -407,6 +411,8 @@ void P3Microphysics::initialize_impl (const RunType /* run_type */)
   diag_outputs.precip_total_tend       = get_field_out("precip_total_tend").get_view<Pack**>();
   diag_outputs.nevapr                  = get_field_out("nevapr").get_view<Pack**>();
   diag_outputs.diag_equiv_reflectivity = get_field_out("diag_equiv_reflectivity").get_view<Pack**>();
+  diag_outputs.diag_mu_c               = get_field_out("mu_qc").get_view<Pack**>();
+  diag_outputs.diag_lamc               = get_field_out("lambda_qc").get_view<Pack**>();
 
   diag_outputs.precip_liq_surf  = m_buffer.precip_liq_surf_flux;
   diag_outputs.precip_ice_surf  = m_buffer.precip_ice_surf_flux;
