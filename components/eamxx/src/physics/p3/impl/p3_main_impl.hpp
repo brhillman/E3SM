@@ -340,9 +340,10 @@ Int Functions<S,D>
       team.team_barrier();
       const auto odiag_mu_c = ekat::subview(diagnostic_outputs.diag_mu_c, i);
       const auto odiag_lamc = ekat::subview(diagnostic_outputs.diag_lamc, i);
+      constexpr Scalar qsmall = C::QSMALL;
       Kokkos::parallel_for(
         Kokkos::TeamVectorRange(team, nk_pack), [&] (Int k) {
-          const auto qc_gt_small = oqc(k) >= C::QSMALL;
+          const auto qc_gt_small = oqc(k) >= qsmall;
           odiag_mu_c(k) = 0;
           odiag_lamc(k) = 0;
           odiag_mu_c(k).set(qc_gt_small, mu_c(k));

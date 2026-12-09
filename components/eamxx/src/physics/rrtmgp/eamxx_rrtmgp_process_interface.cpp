@@ -812,7 +812,9 @@ void RRTMGPRadiation::run_impl (const double dt) {
       auto cldfrac_tot_k     = m_buffer.cldfrac_tot_k;
       auto rel_k             = conv.subview2d(d_rel, m_buffer.eff_radius_qc_k, m_nlay);
       auto rei_k             = conv.subview2d(d_rei, m_buffer.eff_radius_qi_k, m_nlay);
-      decltype(rei_k) mu_qc_k, lambda_qc_k;
+      // NOTE: separate declarations; this code is inside a macro argument (no bare commas)
+      decltype(rei_k) mu_qc_k;
+      decltype(rei_k) lambda_qc_k;
       if (m_eam_cloud_optics) {
         mu_qc_k     = conv.subview2d(d_mu_qc, m_buffer.mu_qc_k, m_nlay);
         lambda_qc_k = conv.subview2d(d_lambda_qc, m_buffer.lambda_qc_k, m_nlay);

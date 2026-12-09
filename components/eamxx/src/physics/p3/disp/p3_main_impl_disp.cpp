@@ -351,10 +351,11 @@ Int Functions<Real,DefaultDevice>
   if (diagnostic_outputs.diag_mu_c.size() > 0 && diagnostic_outputs.diag_lamc.size() > 0) {
     auto diag_mu_c = diagnostic_outputs.diag_mu_c;
     auto diag_lamc = diagnostic_outputs.diag_lamc;
+    constexpr Scalar qsmall = C::QSMALL;
     Kokkos::parallel_for(
       "p3_export_cloud_dsd",
       Kokkos::MDRangePolicy<ExeSpace, Kokkos::Rank<2>>({0, 0}, {nj, nk_pack}), KOKKOS_LAMBDA (int i, int k) {
-        const auto qc_gt_small = qc(i,k) >= C::QSMALL;
+        const auto qc_gt_small = qc(i,k) >= qsmall;
         diag_mu_c(i,k) = 0;
         diag_lamc(i,k) = 0;
         diag_mu_c(i,k).set(qc_gt_small, mu_c(i,k));
