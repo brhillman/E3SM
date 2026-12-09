@@ -1,6 +1,7 @@
 #ifndef SCREAM_RRTMGP_EAM_CLOUD_OPTICS_HPP
 #define SCREAM_RRTMGP_EAM_CLOUD_OPTICS_HPP
 
+#include <utility>
 #include "cpp/rrtmgp_const.h"
 
 #include <Kokkos_Core.hpp>
@@ -109,6 +110,22 @@ struct EamCloudOpticsK {
     io.read(h_iasy, "sw_asm");
     io.read(h_iabs, "lw_abs");
     io.close();
+
+    // ---- The lambda grid in the EAM table is stored in decreasing order (EAM's lininterp
+    //      accepts either direction). Our interpolation assumes increasing grids, so flip the
+    //      lambda axis of the grid and of every liquid table if needed.
+    if (nlam > 1 && h_lam(0,1) < h_lam(0,0)) {
+      auto flip2 = [&](hview_t<RealT**> v) {
+        for (int m = 0; m < nmu; ++m)
+          for (int l = 0; l < nlam/2; ++l) std::swap(v(m,l), v(m,nlam-1-l));
+      };
+      auto flip3 = [&](hview_t<RealT***> v) {
+        for (int m = 0; m < nmu; ++m)
+          for (int l = 0; l < nlam/2; ++l)
+            for (int b = 0; b < int(v.extent(2)); ++b) std::swap(v(m,l,b), v(m,nlam-1-l,b));
+      };
+      flip2(h_lam); flip3(h_ext); flip3(h_ssa); flip3(h_asy); flip3(h_abs);
+    }
 
     // ---- Sanity checks on grids (interpolation assumes increasing grids)
     for (int i = 1; i < nmu; ++i) require(h_mu(i) > h_mu(i-1), "liquid optics: mu grid not increasing");
