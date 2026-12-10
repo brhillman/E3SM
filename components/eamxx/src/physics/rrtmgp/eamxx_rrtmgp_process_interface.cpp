@@ -819,6 +819,8 @@ void RRTMGPRadiation::run_impl (const double dt) {
         mu_qc_k     = conv.subview2d(d_mu_qc, m_buffer.mu_qc_k, m_nlay);
         lambda_qc_k = conv.subview2d(d_lambda_qc, m_buffer.lambda_qc_k, m_nlay);
       }
+      // With RRTMGP_LAYOUT_LEFT the views above are scratch buffers, filled in the copy loop below
+      const bool eam_cloud_optics = m_eam_cloud_optics;
       auto sw_flux_up_k      = conv.subview2d(d_sw_flux_up, m_buffer.sw_flux_up_k, m_nlay+1);
       auto sw_flux_dn_k      = conv.subview2d(d_sw_flux_dn, m_buffer.sw_flux_dn_k, m_nlay+1);
       auto sw_flux_dn_dir_k  = conv.subview2d(d_sw_flux_dn_dir, m_buffer.sw_flux_dn_dir_k, m_nlay+1);
@@ -931,6 +933,10 @@ void RRTMGPRadiation::run_impl (const double dt) {
             qi_k(i,k)          = d_qi(icol,k);
             rel_k(i,k)         = d_rel(icol,k);
             rei_k(i,k)         = d_rei(icol,k);
+            if (eam_cloud_optics) {
+              mu_qc_k(i,k)     = d_mu_qc(icol,k);
+              lambda_qc_k(i,k) = d_lambda_qc(icol,k);
+            }
             p_lev_k(i,k)       = d_pint(icol,k);
             t_lev_k(i,k)       = d_tint(i,k);
           });
