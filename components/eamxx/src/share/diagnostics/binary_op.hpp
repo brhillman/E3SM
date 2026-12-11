@@ -11,7 +11,7 @@ namespace scream {
 
 /*
  * This diagnostic will perform binary ops
- * like +, -, *, ÷ on two inputs, which can be fields or known physical constants.
+ * like +, -, *, ÷ and ** on two inputs, which can be fields or known physical constants.
  *
  * It is requested as an expression, e.g.:
  *
@@ -19,6 +19,10 @@ namespace scream {
  *  - qc+qr
  *  - Rgas*T_mid
  *  - cp-Rgas
+ *  - 10**(diag_equiv_reflectivity/10)  (dBZ to linear Ze, e.g. to remap in linear units)
+ *
+ * Exponentiation needs dimensionless, real-valued operands. The result of a
+ * non-integer power of a negative number is NaN, as with std::pow.
  */
 
 class BinaryOp : public AbstractDiagnostic {
