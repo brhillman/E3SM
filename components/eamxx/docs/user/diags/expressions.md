@@ -44,6 +44,7 @@ diagnostics use but that are not written), need no name of their own.
 | Operator | Meaning |
 | -------- | ------- |
 | `a + b`, `a - b`, `a * b`, `a / b` | element-wise arithmetic |
+| `a ** b` | element-wise power; both operands dimensionless (e.g. `10**(diag_equiv_reflectivity/10)`) |
 | `-a` | negation, shorthand for `(-1)*a` |
 | `>`, `>=`, `<`, `<=`, `==`, `!=` | comparison, **only** inside `where(..)` |
 | `( )` | grouping |
@@ -232,8 +233,8 @@ at the offending part. Unknown function names come back with the list of
 available ones.
 
 ```text
-Error! Unsupported expression: no diagnostic implements the operator '**'.
- - subexpression: (T_mid**2)
+Error! Unsupported expression: no diagnostic implements the unary operator '!'.
+ - subexpression: (!qv)
 ```
 
 ## Worked example

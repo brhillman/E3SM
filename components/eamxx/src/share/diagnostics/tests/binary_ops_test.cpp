@@ -1,6 +1,7 @@
 #include <catch2/catch.hpp>
 
 #include <algorithm>
+#include <cmath>
 
 #include "share/diagnostics/register_diagnostics.hpp"
 #include "share/physics/physics_constants.hpp"
@@ -153,5 +154,130 @@ TEST_CASE("binary_op_constants_do_not_shadow_fields")
   REQUIRE (std::find(inputs.begin(),inputs.end(),"omega")!=inputs.end());
   REQUIRE (std::find(inputs.begin(),inputs.end(),"qv")!=inputs.end());
 }
+
+TEST_CASE("binary_op_pow")
+{
+  // Exponentiation, e.g. 10**(dBZ/10) to get linear reflectivity, so that it
+  // can be remapped (averaged) in linear units and converted back offline.
+  using namespace ShortFieldTagsNames;
+  using namespace ekat::units;
+
+  ekat::Comm comm(MPI_COMM_WORLD);
+  util::TimeStamp t0({2024, 1, 1}, {0, 0, 0});
+  const int ncols = 16, nlevs = 8;
+  auto grid = create_point_grid("physics",ncols,nlevs,comm);
+  auto &diag_factory = DiagnosticFactory::instance();
+  register_diagnostics();
+
+  const auto lay = grid->get_3d_scalar_layout(LEV);
+  Field z (FieldIdentifier("dbz", lay, none, grid->name()), true);
+  Field e (FieldIdentifier("e",   lay, none, grid->name()), true);
+  Field T (FieldIdentifier("T_mid", lay, K,  grid->name()), true);
+  for (auto f : {&z,&e,&T}) f->get_header().get_tracking().update_time_stamp(t0);
+  int seed = get_random_test_seed();
+  randomize_uniform(z, seed++, -40, 70);
+  randomize_uniform(e, seed++, 0.5, 2);
+  randomize_uniform(T, seed++, 200, 300);
+
+  auto make = [&](const std::string& a1, const std::string& a2, const std::vector<Field>& ins) {
+    ekat::ParameterList p;
+    p.set("grid_name", grid->name());
+    p.set<std::string>("arg1",a1);
+    p.set<std::string>("arg2",a2);
+    p.set<std::string>("binary_op","pow");
+    auto d = diag_factory.create("BinaryOp",comm,p,grid);
+    for (const auto& f : ins) d->set_input_field(f);
+    d->initialize();
+    d->compute(t0);
+    return d;
+  };
+
+  // Host reference: expected(i,k) = f(i,k), compared with a relative tolerance
+  auto check = [&](const Field& d, auto&& f) {
+    d.sync_to_host();
+    auto v = d.get_view<const Real**,Host>();
+    for (int i=0; i<ncols; ++i) {
+      for (int k=0; k<nlevs; ++k) {
+        REQUIRE (v(i,k) == Approx(f(i,k)).epsilon(1e-5));
+      }
+    }
+  };
+  z.sync_to_host(); e.sync_to_host();
+  auto zh = z.get_view<const Real**,Host>();
+  auto eh = e.get_view<const Real**,Host>();
+
+  // scalar ** field: dBZ -> linear Ze (the field here is dbz/10, as a request would build it)
+  // clone allocates; it does not copy data by default
+  Field z10 = z.clone("dbz_over_10");
+  z10.deep_copy(z);
+  z10.scale(Real(0.1));
+  z10.get_header().get_tracking().update_time_stamp(t0);
+  auto d1 = make("10",z10.name(),{z10});
+  REQUIRE (d1->get().get_header().get_identifier().get_units()==none);
+  check(d1->get(),[&](int i,int k){ return std::pow(Real(10),zh(i,k)/10); });
+
+  // field ** scalar, and field ** field
+  auto d2 = make("e","3",{e});
+  check(d2->get(),[&](int i,int k){ return std::pow(eh(i,k),Real(3)); });
+  auto d3 = make("e","e",{e});
+  check(d3->get(),[&](int i,int k){ return std::pow(eh(i,k),eh(i,k)); });
+
+  // scalar ** scalar is a constant
+  auto d4 = make("2","10",{});
+  d4->get().sync_to_host();
+  REQUIRE (d4->get().get_view<const Real,Host>()() == Approx(1024));
+
+  // Masked input: entries outside the mask are left alone (not raised to a power)
+  Field zm = z10.clone("dbz_masked");
+  zm.deep_copy(z10);
+  zm.get_header().get_tracking().update_time_stamp(t0);
+  zm.sync_to_host();
+  auto& m = zm.create_valid_mask();
+  m.deep_copy(1);
+  m.sync_to_host();
+  {
+    auto mh = m.get_view<int**,Host>();
+    auto vh = zm.get_view<Real**,Host>();
+    mh(0,0) = 0;
+    vh(0,0) = 1e20;   // a fill value: 10**1e20 would overflow
+    m.sync_to_dev();
+    zm.sync_to_dev();
+  }
+  auto d5 = make("10",zm.name(),{zm});
+  REQUIRE (d5->get().has_valid_mask());
+  d5->get().sync_to_host();
+  d5->get().get_valid_mask().sync_to_host();
+  auto v5 = d5->get().get_view<const Real**,Host>();
+  REQUIRE (d5->get().get_valid_mask().get_view<const int**,Host>()(0,0)==0);
+  REQUIRE (std::isfinite(v5(0,0)));
+  REQUIRE (v5(1,0) == Approx(std::pow(Real(10),zh(1,0)/10)).epsilon(1e-5));
+
+  // Masked field ** field: same rule, masked entries are not touched
+  Field em = e.clone("e_masked");
+  em.deep_copy(e);
+  em.get_header().get_tracking().update_time_stamp(t0);
+  em.sync_to_host();
+  auto& me = em.create_valid_mask();
+  me.deep_copy(1);
+  me.sync_to_host();
+  {
+    auto mh = me.get_view<int**,Host>();
+    auto vh = em.get_view<Real**,Host>();
+    mh(0,1) = 0;
+    vh(0,1) = 1e20;
+    me.sync_to_dev();
+    em.sync_to_dev();
+  }
+  auto d6 = make(em.name(),"e",{em,e});
+  d6->get().sync_to_host();
+  auto v6 = d6->get().get_view<const Real**,Host>();
+  REQUIRE (std::isfinite(v6(0,1)));
+  REQUIRE (v6(2,3) == Approx(std::pow(eh(2,3),eh(2,3))).epsilon(1e-5));
+
+  // Dimensioned operands are rejected
+  REQUIRE_THROWS_WITH (make("T_mid","2",{T}), Catch::Contains("dimensionless"));
+  REQUIRE_THROWS_WITH (make("2","T_mid",{T}), Catch::Contains("dimensionless"));
+}
+
 
 }  // namespace scream

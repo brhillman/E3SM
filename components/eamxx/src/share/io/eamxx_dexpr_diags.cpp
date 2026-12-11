@@ -183,6 +183,7 @@ std::string binary_op_to_diag_op (TokenTypes op)
     case TokenTypes::Minus:    return "minus";
     case TokenTypes::Asterisk: return "times";
     case TokenTypes::Slash:    return "over";
+    case TokenTypes::Exp:      return "pow";
     default:                   return "";
   }
 }

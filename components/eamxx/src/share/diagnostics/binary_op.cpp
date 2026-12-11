@@ -1,5 +1,6 @@
 #include "share/diagnostics/binary_op.hpp"
 
+#include "share/field/field_pfor.hpp"
 #include "share/physics/physics_constants.hpp"
 
 #include <cmath>
@@ -10,6 +11,7 @@ namespace {
   constexpr int OP_MINUS = 1;
   constexpr int OP_TIMES = 2;
   constexpr int OP_OVER = 3;
+  constexpr int OP_POW = 4;
 }
 
 namespace scream {
@@ -54,12 +56,71 @@ bool scalar_operand (const std::string& s, Real& value, ekat::units::Units& unit
 }
 } // anonymous namespace
 
+namespace {
+// Element-wise y = a**b, for a field or scalar base and exponent. field_pfor needs
+// functors with a templated operator() (see field_pfor.hpp). The masked versions
+// leave entries outside the mask untouched, so fill values are never raised to a
+// power (which could overflow and trip floating point exception checks).
+struct PowFF {
+  template<typename Y, typename A, typename B, typename... Idx>
+  KOKKOS_INLINE_FUNCTION
+  void operator() (const Y& y, const A& a, const B& b, const Idx&... i) const {
+    y(i...) = Kokkos::pow(a(i...),b(i...));
+  }
+};
+// field_pfor takes at most 3 fields, so the masked field**field case raises y
+// (already holding a copy of the base) in place: y = y**b where m
+struct PowInPlaceMasked {
+  template<typename Y, typename B, typename M, typename... Idx>
+  KOKKOS_INLINE_FUNCTION
+  void operator() (const Y& y, const B& b, const M& m, const Idx&... i) const {
+    if (m(i...)) y(i...) = Kokkos::pow(y(i...),b(i...));
+  }
+};
+struct PowFS {
+  Real b;
+  template<typename Y, typename A, typename... Idx>
+  KOKKOS_INLINE_FUNCTION
+  void operator() (const Y& y, const A& a, const Idx&... i) const {
+    y(i...) = Kokkos::pow(a(i...),b);
+  }
+};
+struct PowFSMasked {
+  Real b;
+  template<typename Y, typename A, typename M, typename... Idx>
+  KOKKOS_INLINE_FUNCTION
+  void operator() (const Y& y, const A& a, const M& m, const Idx&... i) const {
+    if (m(i...)) y(i...) = Kokkos::pow(a(i...),b);
+  }
+};
+struct PowSF {
+  Real a;
+  template<typename Y, typename B, typename... Idx>
+  KOKKOS_INLINE_FUNCTION
+  void operator() (const Y& y, const B& b, const Idx&... i) const {
+    y(i...) = Kokkos::pow(a,b(i...));
+  }
+};
+struct PowSFMasked {
+  Real a;
+  template<typename Y, typename B, typename M, typename... Idx>
+  KOKKOS_INLINE_FUNCTION
+  void operator() (const Y& y, const B& b, const M& m, const Idx&... i) const {
+    if (m(i...)) y(i...) = Kokkos::pow(a,b(i...));
+  }
+};
+
+using details::field_pfor;
+using details::view_as;
+} // anonymous namespace
+
 // parse string to get the operator code
 int get_binary_operator_code(const std::string& op) {
   if (op == "plus") return OP_PLUS; // addition
   if (op == "minus") return OP_MINUS; // subtraction
   if (op == "times") return OP_TIMES; // multiplication
   if (op == "over") return OP_OVER; // division
+  if (op == "pow") return OP_POW; // exponentiation
   return -1; // invalid operator
 }
 // apply binary operation on two input units
@@ -73,6 +134,14 @@ ekat::units::Units apply_binary_op(const ekat::units::Units& a, const ekat::unit
       return a * b;
     case OP_OVER:
       return a / b;
+    case OP_POW:
+      // Only dimensionless powers: a**b with units would need b to be a known
+      // rational constant. Numeric literals are dimensionless here.
+      EKAT_REQUIRE_MSG (a==ekat::units::none and b==ekat::units::none,
+          "Error! Exponentiation (**) requires dimensionless operands.\n"
+          " - base units: " + a.get_si_string() + "\n"
+          " - exponent units: " + b.get_si_string() + "\n");
+      return ekat::units::none;
     default:
       EKAT_ERROR_MSG("Error! Unrecognized/unsupported operation code (" + std::to_string(op_code) + ").\n");
   }
@@ -109,6 +178,14 @@ void apply_binary_op(const Field& d, const Field& a, const Real b, const int op_
       } else {
         d.update(a,1/b,0,0);
       }
+      break;
+    case OP_POW:
+      if (masked) {
+        field_pfor(PowFSMasked{b},view_as<Real>(d),view_as<const Real>(a),view_as<const int>(d.get_valid_mask()));
+      } else {
+        field_pfor(PowFS{b},view_as<Real>(d),view_as<const Real>(a));
+      }
+      Kokkos::fence();
       break;
     default:
       EKAT_ERROR_MSG("Error! Unrecognized/unsupported binary op code (" + std::to_string(op_code) + ")\n");
@@ -150,6 +227,14 @@ void apply_binary_op(const Field& d, const Real a, const Field& b, const int op_
         d.scale_inv(b);
       }
       break;
+    case OP_POW:
+      if (masked) {
+        field_pfor(PowSFMasked{a},view_as<Real>(d),view_as<const Real>(b),view_as<const int>(d.get_valid_mask()));
+      } else {
+        field_pfor(PowSF{a},view_as<Real>(d),view_as<const Real>(b));
+      }
+      Kokkos::fence();
+      break;
     default:
       EKAT_ERROR_MSG("Error! Unrecognized/unsupported binary op code (" + std::to_string(op_code) + ")\n");
   }
@@ -158,6 +243,18 @@ void apply_binary_op(const Field& d, const Real a, const Field& b, const int op_
 void apply_binary_op(const Field& d, const Field& a, const Field& b, const int op_code)
 {
   bool masked = d.has_valid_mask();
+  if (op_code==OP_POW) {
+    // Not an in-place update of a copy of a, so handled before the deep copy below
+    if (masked) {
+      d.deep_copy(a,d.get_valid_mask());
+      field_pfor(PowInPlaceMasked{},view_as<Real>(d),view_as<const Real>(b),
+                 view_as<const int>(d.get_valid_mask()));
+    } else {
+      field_pfor(PowFF{},view_as<Real>(d),view_as<const Real>(a),view_as<const Real>(b));
+    }
+    Kokkos::fence();
+    return;
+  }
   if (masked)
     d.deep_copy(a,d.get_valid_mask());
   else
@@ -206,6 +303,9 @@ void apply_binary_op(const Field& d, const Real& a, const Real& b, const int op_
     case OP_OVER:
       d.deep_copy(a/b);
       break;
+    case OP_POW:
+      d.deep_copy(std::pow(a,b));
+      break;
     default:
       EKAT_ERROR_MSG("Error! Unrecognized/unsupported binary op code (" + std::to_string(op_code) + ")\n");
   }
@@ -225,7 +325,7 @@ BinaryOp(const ekat::Comm &comm,
   // Validate operator
   EKAT_REQUIRE_MSG(m_binary_op_code >= 0,
                    "Error! Invalid binary operator: '" + m_binary_op_str + "'\n"
-                   "Valid operators are: plus, minus, times, over\n");
+                   "Valid operators are: plus, minus, times, over, pow\n");
 
   // A non-field operand's value/units never change, so resolve them here rather
   // than on every compute_impl call.
@@ -262,6 +362,19 @@ void BinaryOp::initialize_impl()
       " - field 1 grid name: " + fid1.get_grid_name() + "\n"
       " - field 2 name: " + fid2.name() + "\n"
       " - field 2 grid name: " + fid2.get_grid_name() + "\n");
+  }
+
+  // The pow kernels read and write Real views
+  if (m_binary_op_code==OP_POW) {
+    const auto real_type = field_valid_data_types().at<Real>();
+    for (const auto& n : {m_arg1_name,m_arg2_name}) {
+      if (m_fields_in.count(n)==0) continue;  // a scalar operand
+      const auto& fid = m_fields_in.at(n).get_header().get_identifier();
+      EKAT_REQUIRE_MSG (fid.data_type()==real_type,
+          "Error! Exponentiation (**) is only implemented for real-valued fields.\n"
+          " - field name: " + n + "\n"
+          " - data type : " + e2str(fid.data_type()) + "\n");
+    }
   }
 
   // All good, create the diag output
