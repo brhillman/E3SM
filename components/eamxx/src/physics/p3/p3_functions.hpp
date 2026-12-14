@@ -133,6 +133,7 @@ template <typename ScalarT, typename DeviceT> struct Functions {
     bool use_hetfrz_classnuc                    = false;
     bool use_separate_ice_liq_frac              = false;
     bool extra_p3_diags                         = false;
+    bool implicit_rain_sinks                    = false;
 
     void
     load_runtime_options_from_file(ekat::ParameterList &params)
@@ -175,6 +176,7 @@ template <typename ScalarT, typename DeviceT> struct Functions {
       use_separate_ice_liq_frac =
           params.get<bool>("use_separate_ice_liq_frac", use_separate_ice_liq_frac);
       extra_p3_diags = params.get<bool>("extra_p3_diags", extra_p3_diags);
+      implicit_rain_sinks = params.get<bool>("implicit_rain_sinks", implicit_rain_sinks);
     }
   };
 
@@ -648,7 +650,8 @@ template <typename ScalarT, typename DeviceT> struct Functions {
                                       const Pack &qc2qr_ice_shed_tend, const Scalar dt,
                                       Pack &qr2qv_evap_tend, Pack &qr2qi_collect_tend,
                                       Pack &qr2qi_immers_freeze_tend,
-                                      const Mask &context = Mask(true));
+                                      const Mask &context = Mask(true),
+                                      const bool implicit_sinks = false);
 
   KOKKOS_FUNCTION
   static void ice_water_conservation(
@@ -1208,7 +1211,8 @@ template <typename ScalarT, typename DeviceT> struct Functions {
                               const Pack &nc2nr_autoconv_tend, const Real &dt,
                               const Real &nmltratio, Pack &nr_collect_tend,
                               Pack &nr2ni_immers_freeze_tend, Pack &nr_selfcollect_tend,
-                              Pack &nr_evap_tend, const Mask &context = Mask(true));
+                              Pack &nr_evap_tend, const Mask &context = Mask(true),
+                              const bool implicit_sinks = false);
 
   KOKKOS_FUNCTION
   static void ni_conservation(const Pack &ni, const Pack &ni_nucleat_tend,

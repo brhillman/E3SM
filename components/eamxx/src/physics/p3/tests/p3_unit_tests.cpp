@@ -134,6 +134,50 @@ struct UnitWrap::UnitTest<D>::TestP3Conservation : public UnitWrap::UnitTest<D>:
     REQUIRE( rwdc_host(0).qr2qv_evap_tend * rwdc_host(0).dt  <= rwdc_host(0).qr);
   }
 
+  void rain_water_conservation_implicit_tests_device() {
+    // 0-D rain budget over many steps: constant production P (autoconversion)
+    // and collection by ice qr/tau with tau < dt, as in shallow supercooled
+    // cloud. The sink is evaluated on the start-of-step qr, as in P3, and
+    // is zero when qr starts below QSMALL.
+    //  - explicit limiter: all rain is removed every other step, so qr
+    //    alternates between 0 and P*dt (the 2-step oscillation);
+    //  - implicit_sinks: backward Euler, qr decreases monotonically from
+    //    P*dt to the balance value P*tau.
+    constexpr Scalar dt = 60, tau = 6, P = 1e-8;   // dt/tau = 10
+    constexpr int nstep = 40;
+    view_1d<Scalar> q_dev("q", 2*nstep);
+    Kokkos::parallel_for(RangePolicy(0, 1), KOKKOS_LAMBDA(const Int&) {
+      for (int impl = 0; impl < 2; ++impl) {
+        Scalar q = 0;
+        for (int n = 0; n < nstep; ++n) {
+          Pack qr(q), autoconv(P), zero(0), evap(0), freeze(0);
+          Pack collect(q >= C::QSMALL ? q/tau : Scalar(0));
+          Functions::rain_water_conservation(qr, autoconv, zero, zero, zero, dt,
+                                             evap, collect, freeze, Mask(true), impl == 1);
+          q = q + (P - collect[0])*dt;
+          q_dev(impl*nstep + n) = q;
+        }
+      }
+    });
+    auto q = Kokkos::create_mirror_view(q_dev);
+    Kokkos::deep_copy(q, q_dev);
+    const Scalar tol = 1e3*C::macheps*P*dt;
+    // explicit: P*dt after even steps, 0 after odd steps (rain never < 0)
+    for (int n = 0; n < nstep; ++n) {
+      REQUIRE(q(n) >= -tol);
+      REQUIRE(std::abs(q(n) - (n % 2 == 0 ? P*dt : Scalar(0))) <= tol);
+    }
+    // implicit: positive, monotonically decreasing after the first step,
+    // converging to P*tau
+    for (int n = 0; n < nstep; ++n) {
+      REQUIRE(q(nstep + n) > 0);
+      if (n > 0) REQUIRE(q(nstep + n) <= q(nstep + n - 1) + tol);
+    }
+    REQUIRE(std::abs(q(2*nstep - 1) - P*tau) <= 1e-3*P*tau);
+    // one step from qr = P*dt matches the backward-Euler solution
+    REQUIRE(std::abs(q(nstep + 1) - 2*P*dt/(1 + dt/tau)) <= tol);
+  }
+
   void ice_water_conservation_tests_device() {
     using KTH = KokkosTypes<HostDevice>;
     IceWaterConservationData iwdc[1] = {{sp(1e-5), 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, sp(1.1), sp(1e-4), 0.0, 0.0, 0.0, 0.0, false, true}};
@@ -189,6 +233,8 @@ struct UnitWrap::UnitTest<D>::TestP3Conservation : public UnitWrap::UnitTest<D>:
     cloud_water_conservation_tests_device();
 
     rain_water_conservation_tests_device();
+
+    rain_water_conservation_implicit_tests_device();
 
     ice_water_conservation_tests_device();
   }

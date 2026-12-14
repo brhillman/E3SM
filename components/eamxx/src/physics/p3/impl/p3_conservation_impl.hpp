@@ -87,7 +87,7 @@ void Functions<S,D>
   const Pack& qr, const Pack& qc2qr_autoconv_tend, const Pack& qc2qr_accret_tend, 
   const Pack& qi2qr_melt_tend, const Pack& qc2qr_ice_shed_tend, const Scalar dt,
   Pack& qr2qv_evap_tend, Pack& qr2qi_collect_tend, Pack& qr2qi_immers_freeze_tend,
-  const Mask& context)
+  const Mask& context, const bool implicit_sinks)
 {
   const auto sinks   = (qr2qv_evap_tend+qr2qi_collect_tend+qr2qi_immers_freeze_tend)*dt; // Sinks of rain water
   const auto sources = qr + (qc2qr_autoconv_tend+qc2qr_accret_tend+qi2qr_melt_tend+qc2qr_ice_shed_tend)*dt; // Sources of rain water
@@ -95,6 +95,27 @@ void Functions<S,D>
 
   constexpr Scalar qtendsmall = C::QTENDSMALL;
   Mask enforce_conservation  = sinks > sources && sinks >= qtendsmall && context;  // determine if  conservation corrction is necessary
+
+  if (implicit_sinks) {
+    // The sinks are rates evaluated on the start-of-step qr and are close to
+    // linear in qr (S = qr*dt/tau). Where dt/tau is large, the explicit update
+    // above removes all rain on one step (clipped to zero), so the next step
+    // starts with qr = 0, has no sink, keeps this step's production, and the
+    // cycle repeats: a 2-step oscillation in qr. Backward Euler for the sinks,
+    //   qr_new = sources/(1 + S/qr),  i.e. sinks scaled by sources/(qr + S),
+    // is stable and non-oscillatory and converges to production*tau. It is
+    // applied only where it reduces the sinks (S > this step's production),
+    // so the update is unchanged elsewhere and continuous at the boundary;
+    // with qr = 0 it is the explicit limiter.
+    enforce_conservation = sinks > sources - qr && sinks >= qtendsmall && context;
+    if (enforce_conservation.any()) {
+      ratio.set(enforce_conservation, sources/(qr + sinks));
+      qr2qv_evap_tend.set(enforce_conservation, qr2qv_evap_tend*ratio);
+      qr2qi_collect_tend.set(enforce_conservation, qr2qi_collect_tend*ratio);
+      qr2qi_immers_freeze_tend.set(enforce_conservation, qr2qi_immers_freeze_tend*ratio);
+    }
+    return;
+  }
 
   if (enforce_conservation.any()){
     ratio.set(enforce_conservation, sources/sinks);
